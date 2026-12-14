@@ -14,9 +14,16 @@ Definitions, per deduplicated API call:
                   transcripts, which only hold a fraction of those calls) + context it injected into your
                   sessions (est., same method as isolation). The injected part is already inside your sessions'
                   cost, so it is shown as "of which", never added twice.
+  wasted cache    (estimate) per call, cache-write tokens that no later call in the same thread read
+                  before the write's TTL ran out: min(written, prefix - max later cache_read within TTL),
+                  prefix = cache_read + cache_write of the writing call. Writes still inside their TTL
+                  (or not yet read in full) are "pending", not wasted. Cost = what those writes were billed; premium = that cost
+                  minus the same tokens at the plain input rate. Reads from other threads (a shared
+                  system-prompt prefix) are not seen, so this leans high.
 """
 from __future__ import annotations
 
+import time
 from collections import Counter, defaultdict
 
 from ._pricing import price, rates_for, table
@@ -35,6 +42,62 @@ def _r(x, n=4):
 def _main_model(fs):
     c = Counter(m["model"] for m in fs.messages.values() if rates_for(m["model"]))
     return c.most_common(1)[0][0] if c else None
+
+
+TTL_S = {"5m": 300, "1h": 3600}
+
+
+def cache_waste(threads, since, now=None, ok=lambda m: True):
+    """Unread cache writes per thread (see module docstring). Returns (totals, rows)."""
+    now = time.time() if now is None else now
+    default_ttl = table().get("default_cache_write_ttl") or "5m"
+    tot = {"tokens": 0, "cost": 0.0, "premium": 0.0, "written": 0, "pending_tokens": 0}
+    rows = []
+    for fs, ctx in threads:
+        if OBSERVER_PATH in (ctx["cwd"] or ""):
+            continue
+        msgs = sorted((m for m in fs.messages.values() if rates_for(m["model"])), key=lambda m: m["seq"])
+        # Writes are filtered by model; reads by any model in the thread still count as reads.
+        row = {"tokens": 0, "cost": 0.0, "premium": 0.0, "written": 0, "calls": 0, "last_call_tokens": 0}
+        for i, m in enumerate(msgs):
+            cw = m["cache_creation_input_tokens"]
+            if not cw or m["ts"] < since or not ok(m):
+                continue
+            w1h, w5m = m["cache_write_1h"] or 0, m["cache_write_5m"] or 0
+            ttl = TTL_S["1h" if w1h > w5m or (not (w1h or w5m) and default_ttl == "1h") else "5m"]
+            best = 0
+            for n in msgs[i + 1:]:
+                if n["ts"] - m["ts"] > ttl:
+                    break
+                best = max(best, n["cache_read_input_tokens"])
+            unread = min(cw, max(0, m["cache_read_input_tokens"] + cw - best))
+            row["written"] += cw
+            if now - m["ts"] < ttl:
+                tot["pending_tokens"] += unread  # TTL still running: it may yet be read
+                continue
+            if not unread:
+                continue
+            share = unread / cw
+            probe = {"model": m["model"], "input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0,
+                     "cache_creation_input_tokens": unread, "cache_write_1h": w1h * share, "cache_write_5m": w5m * share,
+                     "speed": m["speed"], "inference_geo": m["inference_geo"]}
+            cost = price(probe)["total"]
+            row["tokens"] += unread
+            row["cost"] += cost
+            row["premium"] += cost - price(probe, cache=False)["total"]
+            row["calls"] += 1
+            if i == len(msgs) - 1:
+                row["last_call_tokens"] += unread
+        for k in ("tokens", "cost", "premium", "written"):
+            tot[k] += row[k]
+        if row["tokens"]:
+            rows.append({"session_id": ctx["session_id"], "thread": ctx["agent_type"] or "main",
+                         "project": ctx["project"], "calls": row["calls"], "wasted_tokens": row["tokens"],
+                         "written_tokens": row["written"], "wasted_pct": _r(100 * row["tokens"] / row["written"], 1),
+                         "cost": _r(row["cost"]), "premium": _r(row["premium"]),
+                         "last_call_tokens": row["last_call_tokens"]})
+    rows.sort(key=lambda r: -r["cost"])
+    return tot, rows
 
 
 def collect(view, params):
@@ -162,6 +225,7 @@ def collect(view, params):
         r["not_in_transcript_usd"] = _r((r["reported_usd"] or 0) - (r["computed_usd"] or 0))
     creds = Counter(fs.credential for fs, _ in threads if fs.credential)
     cache_sav = totals["nocache"] - totals["cost"]
+    waste, waste_rows = cache_waste(threads, view.since, ok=view._ok_model)
     t = table()
     return {
         "pricing": {"source": t.get("_source"), "fetched": t.get("_fetched"),
@@ -176,6 +240,12 @@ def collect(view, params):
             "routing_savings": _r(totals["routing_savings"]), "isolation_savings_est": _r(isolation_total),
             "cost_per_call": _r(totals["cost"] / totals["calls"], 5) if totals["calls"] else None,
             "claude_code_cost": _r(totals["main_cost"] + totals["subagent_cost"]),
+        },
+        "cache_waste": {
+            "wasted_tokens": waste["tokens"], "written_tokens": waste["written"],
+            "wasted_pct": _r(100 * waste["tokens"] / waste["written"], 1) if waste["written"] else None,
+            "cost_est": _r(waste["cost"]), "premium_est": _r(waste["premium"]),
+            "pending_tokens": waste["pending_tokens"], "threads": waste_rows[:50],
         },
         "claude_mem": {
             "observer_cost": _r(mem["observer_cost"]), "observer_calls": mem["observer_calls"], "source": mem["source"],

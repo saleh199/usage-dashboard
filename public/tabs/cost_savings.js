@@ -25,6 +25,8 @@ registerTab('cost_savings', {
         ['Saved by subagent routing', usd(s.routing_savings), 'vs running subagents on the main model'],
         ['Context isolation (est.)', usd(s.isolation_savings_est), 'subagent output kept out of main context'],
         ['Subagent share', UI.pct(s.cost ? 100 * s.subagent_cost / s.cost : null), `${usd(s.subagent_cost)} of ${usd(s.cost)}`],
+        ['Wasted cache writes (est.)', usd(d.cache_waste.cost_est), `${UI.fmt(d.cache_waste.wasted_tokens)} tokens never read before expiry ` +
+          `(${UI.pct(d.cache_waste.wasted_pct)} of writes) · ${usd(d.cache_waste.premium_est)} above plain input`],
       ]),
       UI.tiles(d.by_model.map(m => [
         UI.el('span', { class: 'badge' }, UI.el('i', { style: `background:${UI.FAMILY[familyOf(m.model)] || UI.FAMILY.other}` }), prettyModel(m.model)),
@@ -53,6 +55,15 @@ registerTab('cost_savings', {
         ['calls', 'Calls', { num: true }], ['cost', 'Actual', { num: true, fmt: usd }],
         ['on_main_model', 'On main model', { num: true, fmt: usd }], ['routing_savings', 'Routing saved', { num: true, fmt: usd }],
         ['isolation_savings_est', 'Isolation saved (est.)', { num: true, fmt: usd }]], { empty: 'No subagent runs in this range.' })),
+      UI.card('Wasted cache writes (estimate)', `Cache written but not read by a later call in the same thread before its TTL ran out. ` +
+        `Premium = billed write cost minus the same tokens at the plain input rate. Reads by other threads are not seen, so this leans high` +
+        (d.cache_waste.pending_tokens ? `; ${UI.fmt(d.cache_waste.pending_tokens)} tokens are still inside their TTL and not counted.` : '.'),
+        UI.table(d.cache_waste.threads, [
+          ['session_id', 'Session', { fmt: UI.short }], ['thread', 'Thread'], ['project', 'Project'],
+          ['calls', 'Calls', { num: true }], ['written_tokens', 'Written', { num: true }], ['wasted_tokens', 'Unread', { num: true }],
+          ['wasted_pct', 'Unread %', { num: true, fmt: UI.pct }], ['last_call_tokens', 'From last call', { num: true }],
+          ['cost', 'Cost', { num: true, fmt: usd }], ['premium', 'Premium', { num: true, fmt: usd }]],
+          { empty: 'No unread cache writes in this range.' })),
       UI.card('Sessions', 'claude-mem = its observer calls for the session + estimated cost of the context it injected (the latter is already inside Cost)', UI.table(d.sessions, [
         ['last_ts', 'Last call', { fmt: UI.ago }], ['session_id', 'Session', { fmt: UI.short }], ['project', 'Project'],
         ['calls', 'Calls', { num: true }], ['cost', 'Cost', { num: true, fmt: usd }],

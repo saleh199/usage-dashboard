@@ -8,7 +8,22 @@ registerTab('tool_and_hooks', {
         ['Tool errors', UI.fmt(s.errors), UI.pct(s.error_pct) + ' error rate'],
         ['Hook interceptions', UI.fmt(s.hook_blocks), 'PreToolUse blocks'],
         ['Delegated after block', UI.pct(s.delegation_pct), 'named subagent spawned within 15 min'],
+        ['Repeated calls', UI.fmt(s.repeat_waste), `extra calls with the same input · ${UI.fmt(s.repeat_groups)} groups · ${UI.fmt(s.loops)} back-to-back loops`],
       ]),
+      UI.card('Errors by kind', 'Hover for the tools involved', UI.hbars(d.error_kinds.map(k => ({
+        label: k.kind, value: k.errors, tip: `${k.kind}: ${k.errors}\n${k.tools}` })), { color: 'var(--critical)' }), 'w4'),
+      UI.card('Recent tool failures', 'Newest first, with the start of the error text', UI.table(d.failures, [
+        ['ts', 'When', { fmt: UI.time }], ['tool', 'Tool'], ['kind', 'Kind'],
+        ['input', 'Input', { fmt: v => UI.el('code', { title: v }, v.length > 120 ? v.slice(0, 120) + '…' : v), wrap: true }],
+        ['error', 'Error', { fmt: v => UI.el('code', {}, v.length > 200 ? v.slice(0, 200) + '…' : v), wrap: true }],
+        ['thread', 'Thread'], ['session_id', 'Session', { fmt: UI.short }]], { empty: 'No tool errors in this range.' }), 'w8'),
+      UI.card('Repeated identical calls', 'Same tool with the same input ≥3 times in one thread (re-reading a file can be legitimate). Loop = ≥3 in a row with nothing else in between', UI.table(d.repeats, [
+        ['loop', 'Loop', { fmt: v => v ? UI.el('span', { class: 'badge' }, UI.el('i', { style: 'background:var(--critical)' }), 'loop') : '–' }],
+        ['tool', 'Tool'], ['input', 'Input', { fmt: v => UI.el('code', {}, v), wrap: true }],
+        ['count', 'Times', { num: true }], ['streak', 'In a row', { num: true }], ['errors', 'Failed', { num: true }],
+        ['span_s', 'Over', { num: true, fmt: v => v < 90 ? v + 's' : Math.round(v / 60) + 'm' }],
+        ['thread', 'Thread'], ['session_id', 'Session', { fmt: UI.short }], ['last_ts', 'Last', { fmt: UI.time }]],
+        { empty: 'No repeated identical calls in this range.' })),
       UI.card('Tool call frequency', 'Hover for main/subagent split and error count', UI.hbars(d.tools.slice(0, 15).map(t => ({
         label: t.tool, value: t.calls, tip: `${t.tool}\nmain: ${t.main}  subagent: ${t.subagent}\nerrors: ${t.errors} (${UI.pct(t.error_pct)})` }))), 'w6'),
       UI.card('Result bloat by tool', 'Estimated tokens returned into context (text chars ÷ 4 + ~1.6k per image)', UI.hbars(

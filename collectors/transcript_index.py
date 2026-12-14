@@ -21,6 +21,7 @@ lines when (mtime, size) changes.  A shrunk/rewritten file is re-parsed from scr
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -78,6 +79,17 @@ def _text_len(content) -> int:
     return 0
 
 
+def prompt_text(t: str) -> str:
+    """Readable one-line form of a prompt: `/command args` for slash commands, wrapper tags dropped."""
+    cmd = re.search(r"<command-name>(.*?)</command-name>", t, re.S)
+    if cmd:
+        args = re.search(r"<command-args>(.*?)</command-args>", t, re.S)
+        return f"{cmd.group(1).strip()} {args.group(1).strip() if args else ''}".strip()
+    t = re.sub(r"<pasted_content[^>]*>", "[pasted] ", t)
+    t = re.sub(r"</?[a-z][\w-]*(?:\s[^>]*)?>", " ", t)
+    return " ".join(t.split())
+
+
 def _image_count(content) -> int:
     return sum(1 for c in content if isinstance(c, dict) and c.get("type") == "image") if isinstance(content, list) else 0
 
@@ -86,7 +98,7 @@ def _text(content) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(c.get("text", "") for c in content if isinstance(c, dict))
+        return "".join(c.get("text") or "" for c in content if isinstance(c, dict) and isinstance(c.get("text") or "", str))
     return ""
 
 
@@ -115,6 +127,11 @@ class FileState:
     head: bytes = b""                                 # first bytes, to detect rewrites
     raw_assistant_lines: int = 0
     seq: int = 0
+    title: str | None = None                          # ai-title line (main threads)
+    prompts: list = field(default_factory=list)       # turns started by the user (or a notification)
+    compactions: list = field(default_factory=list)   # compact_boundary records
+    has_origin: bool = False                          # newer transcripts mark prompts with `origin`
+    parent_prompt: int | None = None                  # subagents: index of the parent prompt that spawned them
 
     # ---- parsing -------------------------------------------------------------------------
     def feed(self, line: str) -> None:
@@ -134,6 +151,13 @@ class FileState:
             self._assistant(d)
         elif t == "user":
             self._user(d)
+        elif t == "ai-title":
+            self.title = d.get("aiTitle") or self.title
+        elif t == "system" and d.get("subtype") == "compact_boundary":
+            cm = d.get("compactMetadata") or {}
+            self.compactions.append({"ts": parse_ts(d.get("timestamp")), "trigger": cm.get("trigger"),
+                                     "pre_tokens": cm.get("preTokens"), "post_tokens": cm.get("postTokens"),
+                                     "duration_ms": cm.get("durationMs")})
         elif t == "api-request-route":
             self.credential = d.get("credential") or self.credential
         elif t == "cost-state":
@@ -175,7 +199,7 @@ class FileState:
                 "id": mid, "seq": self.seq, "ts": parse_ts(d.get("timestamp")),
                 "model": m.get("model") or "", "family": model_family(m.get("model")),
                 "tools": [], **{f: 0 for f in USAGE_FIELDS + EXTRA_USAGE},
-                "speed": None, "inference_geo": None,
+                "speed": None, "inference_geo": None, "prompt": len(self.prompts) - 1,
             }
         cc = u.get("cache_creation") or {}
         extra = {"cache_write_5m": cc.get("ephemeral_5m_input_tokens"),
@@ -200,10 +224,11 @@ class FileState:
                 self.tool_uses[tid] = {
                     "id": tid, "name": c.get("name"), "ts": rec["ts"], "msg_id": mid,
                     "command": inp.get("command") if isinstance(inp.get("command"), str) else None,
-                    "subagent_type": inp.get("subagent_type"),
-                    "description": inp.get("description"),
+                    "subagent_type": inp.get("subagent_type") if isinstance(inp.get("subagent_type"), str) else None,
+                    "description": inp.get("description") if isinstance(inp.get("description"), str) else None,
                     "target": next((inp[k] for k in ("file_path", "path", "pattern", "url", "query")
                                     if isinstance(inp.get(k), str)), None),
+                    "input_hash": hashlib.sha1(json.dumps(inp, sort_keys=True, default=str).encode()).hexdigest()[:12],
                 }
 
     def _user(self, d: dict) -> None:
@@ -213,6 +238,7 @@ class FileState:
                 isinstance(c, dict) and c.get("type") == "text" for c in content)):
             if not d.get("isMeta"):
                 self.user_turns += 1
+                self._prompt(d, content)
         if not isinstance(content, list):
             return
         for c in content:
@@ -225,6 +251,7 @@ class FileState:
                 "chars": _text_len(c.get("content")), "images": _image_count(c.get("content")), "hook_block": None,
             }
             if res["is_error"]:
+                res["error"] = text.strip()[:300]
                 hm = HOOK_BLOCK_RE.match(text.strip())
                 if hm:
                     r = ROUTED_TO_RE.search(hm.group("msg"))
@@ -237,6 +264,28 @@ class FileState:
             if isinstance(tur, dict) and tur.get("agentId"):
                 res["agent_id"] = tur.get("agentId")
             self.tool_results[tid] = res
+
+    def _prompt(self, d: dict, content) -> None:
+        """Record a turn-starting user message. Newer transcripts tag them with `origin`
+        ({"kind": "human" | "task-notification" | "peer"}); older ones fall back to plain text that
+        is not a command wrapper or compaction summary."""
+        if self.agent_id:
+            return  # a subagent's "prompt" is its task, which belongs to the parent's turn
+        origin = d.get("origin")
+        if isinstance(origin, dict):
+            self.has_origin = True
+            kind = origin.get("kind") or "human"
+        elif self.has_origin or d.get("isCompactSummary"):
+            return
+        else:
+            kind = "human"
+        if isinstance(content, list) and any(isinstance(c, dict) and c.get("type") == "tool_result" for c in content):
+            return
+        text = _text(content).strip()
+        if not isinstance(origin, dict) and text.startswith("<"):
+            return  # <command-name>, <local-command-stdout>, ... wrappers
+        self.prompts.append({"ts": parse_ts(d.get("timestamp")), "kind": kind, "text": prompt_text(text[:2000])[:300],
+                             "chars": len(text)})
 
     def later_calls(self, after_ts: float) -> int:
         """Main-thread calls after `after_ts`, stopping at the next compaction/context reset.
@@ -265,6 +314,7 @@ class FileState:
             "agent_id": self.agent_id,
             "agent_type": self.agent_type,
             "is_subagent": self.agent_id is not None,
+            "title": self.title,
         }
 
 
@@ -393,6 +443,22 @@ class TranscriptIndex:
                 if parent and parent.cwd:
                     fs.project_cwd = parent.cwd
                     fs.cwd = fs.cwd or parent.cwd
+                if parent:
+                    fs.parent_prompt = self._spawning_prompt(fs, parent)
+
+    @staticmethod
+    def _spawning_prompt(fs: FileState, parent: FileState) -> int | None:
+        """Parent prompt whose turn launched this subagent: via meta.toolUseId -> the Agent call's
+        message, else the last parent prompt before the subagent's first call."""
+        tu = parent.tool_uses.get(fs.agent_meta.get("toolUseId"))
+        msg = parent.messages.get(tu["msg_id"]) if tu else None
+        if msg and msg["prompt"] >= 0:
+            return msg["prompt"]
+        if not fs.messages:
+            return None
+        first = min(m["ts"] for m in fs.messages.values())
+        idx = [i for i, p in enumerate(parent.prompts) if p["ts"] <= first]
+        return idx[-1] if idx else None
 
     # ---- query API used by collectors ----------------------------------------------------
     def view(self, since: float = 0.0, project: str | None = None, model: str | None = None,
@@ -427,7 +493,10 @@ class View:
         for fs, ctx in self.threads:
             for rec in fs.messages.values():
                 if rec["ts"] >= self.since and self._ok_model(rec):
-                    yield {**ctx, **rec, "cost": price(rec)}
+                    out = {**ctx, **rec, "cost": price(rec)}
+                    if fs.agent_id:
+                        out["prompt"] = fs.parent_prompt if fs.parent_prompt is not None else -1
+                    yield out
 
     def reported_costs(self):
         """Claude Code's own cost-state totals per thread file (not filtered by range/model)."""
@@ -445,7 +514,9 @@ class View:
                 msg = fs.messages.get(tu["msg_id"])
                 if msg and not self._ok_model(msg):
                     continue
-                yield {**ctx, **tu, "model": msg["model"] if msg else None, "result": fs.tool_results.get(tid)}
+                prompt = fs.parent_prompt if fs.agent_id else (msg["prompt"] if msg else None)
+                yield {**ctx, **tu, "model": msg["model"] if msg else None, "result": fs.tool_results.get(tid),
+                       "prompt": -1 if prompt is None else prompt}
 
     def injections(self):
         """Hook-injected context blocks (one row per text item), with thread context."""
@@ -455,6 +526,22 @@ class View:
                     for it in inj["items"]:
                         yield {**ctx, "ts": inj["ts"], "event": inj["event"], "name": inj["name"],
                                "kinds": inj["kinds"], **it}
+
+    def prompts(self):
+        """Turn-starting user messages of main threads (index = position in the thread's prompt list,
+        which is what each call's `prompt` field refers to)."""
+        for fs, ctx in self.threads:
+            if ctx["is_subagent"]:
+                continue
+            for i, p in enumerate(fs.prompts):
+                if p["ts"] >= self.since:
+                    yield {**ctx, **p, "index": i}
+
+    def compactions(self):
+        for fs, ctx in self.threads:
+            for c in fs.compactions:
+                if c["ts"] >= self.since:
+                    yield {**ctx, **c}
 
     def hook_runs(self):
         for fs, ctx in self.threads:

@@ -16,9 +16,10 @@ Data stays on your machine: the server binds to `127.0.0.1` and only reads files
 
 | Tab | Collector | What it shows |
 |---|---|---|
-| Cost & Savings | `collectors/cost_savings.py` | API-equivalent cost per call, savings from prompt caching, subagent routing and context isolation (estimate), claude-mem's share of cost, cost over time, reconciliation with Claude Code's own `costUSD` |
+| Cost & Savings | `collectors/cost_savings.py` | API-equivalent cost per call, savings from prompt caching, subagent routing and context isolation (estimate), claude-mem's share of cost, cost over time, wasted cache writes (estimate), reconciliation with Claude Code's own `costUSD` |
+| Sessions | `collectors/sessions.py` | Cost per prompt (each turn's main-thread calls plus the subagents it spawned), the most expensive prompts, a session list, and a drill-down for the selected session: cost per prompt, its prompts, subagent runs, and a timeline of prompts, subagent launches, compactions and tool errors |
 | Model Routing | `collectors/model_routing.py` | Tokens by model family over time, cache hit %, main vs subagent split, each agent definition's `model:` vs the model its runs actually used, recent subagent runs linked to their parent session |
-| Tools & Hooks | `collectors/tool_and_hooks.py` | Tool call frequency and error rate, result bloat (chars ÷ 4 ≈ tokens returned into context), PreToolUse interceptions (e.g. `route-noisy-bash.py`) and whether the named subagent was spawned within 15 min, hook latency (avg/p95/max) |
+| Tools & Hooks | `collectors/tool_and_hooks.py` | Tool call frequency and error rate, result bloat (chars ÷ 4 ≈ tokens returned into context), PreToolUse interceptions (e.g. `route-noisy-bash.py`) and whether the named subagent was spawned within 15 min, hook latency (avg/p95/max), tool failures by kind (non-zero exit, permission denied, timeout, hook block, tool input error, not found), and repeated identical calls (same tool and same input, key order ignored, ≥3 times in one thread; a "loop" when they come back to back) |
 | Context Health | `collectors/context_health.py` | Per-call context growth for any thread (main session or one subagent run), cache busts, and uncached spikes over `?spike=` (default 10k) |
 | claude-mem | `collectors/claude_mem.py` | What the claude-mem plugin costs and does. Its own Haiku calls are priced from `~/.claude-mem/claude-mem.db` (`observer_model_calls`, opened read-only). The tab also shows the context it injects into your sessions (tokens, plus estimated cost including re-reads), its hooks (blocking vs async, with latency), its observations, summaries and captured prompts and tool uses, and observer health |
 
@@ -41,6 +42,9 @@ multiplier (`usage.inference_geo`) and web search ($10 per 1k). Model ids match 
 | Context isolation (est.) | per subagent run: (tool-result chars ÷ 4 + output tokens) × (one cache write + one cache read for each later main-thread call until the next compaction), at main-model rates. This is an estimate of what the work would have cost had it been done in the main context. |
 | claude-mem (est.) | observer calls priced from `~/.claude-mem/claude-mem.db` (exact; they replace the observer-session transcripts so nothing is counted twice, and fall back to those transcripts without the DB) + the injected-context estimate from the claude-mem tab. The injected part is already inside your sessions' cost. "Without claude-mem" subtracts both. Any savings from claude-mem recalling earlier work aren't measured, because transcripts have no counterfactual for them. |
 
+| Wasted cache writes (est.) | per call, cache-write tokens no later call in the same thread read before the write's TTL (5m or 1h) ran out: min(written, cache_read + cache_write − max later cache_read within the TTL). Writes whose TTL is still running are pending, not wasted, even if partly read. Cost is what those writes were billed; premium is that cost minus the same tokens at the plain input rate. Reads by other threads that share a prefix aren't seen, so this leans high. |
+| Cost per prompt (Sessions tab) | all calls made while a prompt's turn was in effect, plus every subagent run that turn spawned (`meta.toolUseId` → the parent's `Agent` call, else the last prompt before the run's first call). Exact, like Cost. |
+
 **Signed in with a Claude subscription?** If so, these are API-equivalent figures, not your bill.
 The tab detects `credential: login` and says so.
 
@@ -62,6 +66,11 @@ to the cent. The difference on long sessions is side calls that leave no assista
   shows raw lines next to deduplicated calls.
 * A hook that exits 2 appears as an error `tool_result`:
   `PreToolUse:Bash hook error: ["<hook>"]: <stderr>`. The target subagent is taken from `` `name` subagent `` in stderr.
+* Prompts: turn-starting `user` lines carry `origin.kind` (`human`, `task-notification` or `peer`); tool results
+  and meta lines don't. Older transcripts without `origin` fall back to non-meta text that isn't a
+  `<command-…>` wrapper. Titles come from `type: "ai-title"` (`aiTitle`).
+* Compactions are `system` lines with `subtype: "compact_boundary"` and `compactMetadata`
+  (`trigger`, `preTokens`, `postTokens`, `durationMs`).
 * Hook successes are `attachment` lines with `attachment.type == "hook_success"` (with `durationMs`).
 
 ## Architecture

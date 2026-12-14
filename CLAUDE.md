@@ -32,7 +32,9 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
   thread or one subagent run) and reads appended bytes incrementally (byte offset + head-bytes check for rewrites;
   partial trailing lines are left for the next pass; malformed lines are counted in `bad_lines`, never raised).
   `View` applies the shared filters (`range`, `project`, `model`, `session`) and exposes `messages()`,
-  `tool_calls()`, `hook_runs()`, `injections()`, `reported_costs()` and `thread_list()`. Collectors read through the
+  `tool_calls()`, `prompts()`, `compactions()`, `hook_runs()`, `injections()`, `reported_costs()` and
+  `thread_list()`. Every call and tool call carries `prompt` (index into its main thread's `prompts`, -1 before
+  the first one); subagents inherit the prompt that spawned them via `meta.toolUseId`. Collectors read through the
   `View` only. A new raw field goes into `FileState._dispatch/_assistant/_user` plus a `View` method.
 - `View` iterates live index state lazily, so it must be consumed under `INDEX.lock`. `server.run_collector` does
   this. Keep it that way, because `ThreadingHTTPServer` serves polls concurrently with `refresh()`.
@@ -58,6 +60,8 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
 - `cost-state` lines are Claude Code's own cumulative cost per process (`startTime`): take the max per process.
   Long sessions reconcile ~13% above transcript-derived cost because of side calls with no assistant line
   (compaction, away recaps, titles). That gap is expected, not a bug.
+- Prompts are `user` lines with `origin.kind` (human / task-notification / peer). Compactions are
+  `system` lines with `subtype == "compact_boundary"`. Session titles are `ai-title` lines.
 - `api-request-route.credential == "login"` means a subscription, so cost figures are API-equivalent, not a bill.
 
 ## Cost and estimates
@@ -67,9 +71,9 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
   and longest-prefix model-id matching. `price(m, model=X)` and `price(m, cache=False)` are the counterfactuals
   behind the savings figures. `tests/test_cost.py` pins the exact match with a real Claude Code `costUSD`. Keep
   rates sourced from the pricing page, not memory.
-- Exact figures: cost, cache savings, routing savings. **Estimates** (label them as such in the UI): context
+- Exact figures: cost, cache savings, routing savings, cost per prompt. **Estimates** (label them as such in the UI): context
   isolation and claude-mem injected-context cost, both via `FileState.later_calls()` (re-reads until the next
-  compaction); and tool-result tokens (`est_tokens`: text chars ÷ 4 + 1,600 per image, so base64 is never counted).
+  compaction); wasted cache writes (`cost_savings.cache_waste`, only same-thread reads are seen); and tool-result tokens (`est_tokens`: text chars ÷ 4 + 1,600 per image, so base64 is never counted).
 - `collectors/claude_mem.py` reads `~/.claude-mem/claude-mem.db` **read-only** (`mode=ro`). It is the source of truth
   for observer cost, because most observer calls never reach a transcript. Hooks are attributed to plugins by
   parsing each installed plugin's `hooks/hooks.json` (`command` + `args` joined, exactly as transcripts record it).

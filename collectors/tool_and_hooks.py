@@ -1,5 +1,11 @@
 """Tool-call frequency, error rate, result bloat (chars flowing back into context), PreToolUse hook
-interceptions (e.g. route-noisy-bash.py) with follow-through, and hook execution latency."""
+interceptions (e.g. route-noisy-bash.py) with follow-through, hook execution latency, failure
+categories and repeated identical calls.
+
+Repeats: the same tool called with the same input (hash of the full input, key order ignored) at least
+REPEAT_MIN times in one thread. `streak` is the longest run of those calls with no other tool call
+in between; a streak of REPEAT_MIN or more is flagged as a loop.
+"""
 from __future__ import annotations
 
 from collections import defaultdict
@@ -10,6 +16,29 @@ MODULE = {"id": "tool_and_hooks", "title": "Tools & Hooks", "order": 20}
 
 BLOAT_TOOLS = {"Bash", "Read", "Grep", "Glob", "WebFetch"}
 FOLLOW_WINDOW_S = 15 * 60
+REPEAT_MIN = 3
+
+# Ordered (first match wins); matched in the first 400 chars of the lowercased error text.
+# A leading "^" anchors the needle to the start of the text.
+ERROR_KINDS = (
+    ("permission denied", ("permission for this action was denied", "permission to use", "the user doesn't want to",
+                           "user rejected", "the user declined", "denied by")),
+    ("timeout", ("timed out", "timeout", "command was aborted")),
+    ("non-zero exit", ("^exit code",)),
+    ("tool input error", ("<tool_use_error>", "inputvalidationerror", "invalid input")),
+    ("not found", ("file does not exist", "no such file", "not found", "does not exist")),
+)
+
+
+def error_kind(res: dict) -> str:
+    """Category of an error tool_result (hook blocks are recognized structurally)."""
+    if res.get("hook_block"):
+        return "hook block"
+    t = (res.get("error") or "").lower()
+    for kind, needles in ERROR_KINDS:
+        if any(t.startswith(n[1:]) if n.startswith("^") else n in t[:400] for n in needles):
+            return kind
+    return "other"
 
 
 def _pct(a, b):
@@ -24,17 +53,28 @@ def _p(vals, q):
 
 
 def collect(view, params):
-    calls = list(view.tool_calls())
+    calls = sorted(view.tool_calls(), key=lambda c: c["ts"])
     tools = defaultdict(lambda: {"calls": 0, "main": 0, "subagent": 0, "errors": 0, "result_chars": 0,
                                  "max_chars": 0, "est_tokens": 0})
-    bloat, blocks = [], []
+    bloat, blocks, failures = [], [], []
+    kinds = defaultdict(lambda: {"errors": 0, "tools": defaultdict(int)})
+    seqs = defaultdict(list)  # thread -> [input key, ...] in call order
     for c in calls:
+        thread = (c["session_id"], c["agent_id"])
+        seqs[thread].append((c["name"], c["input_hash"]))
         t = tools[c["name"]]
         t["calls"] += 1
         t["subagent" if c["is_subagent"] else "main"] += 1
         r = c["result"] or {}
         if r.get("is_error"):
             t["errors"] += 1
+            k = error_kind(r)
+            kinds[k]["errors"] += 1
+            kinds[k]["tools"][c["name"]] += 1
+            failures.append({"ts": c["ts"], "tool": c["name"], "kind": k, "thread": c["agent_type"] or "main",
+                             "session_id": c["session_id"], "project": c["project"],
+                             "input": (c["command"] or c.get("target") or c.get("description") or "")[:200],
+                             "error": (r.get("error") or "")[:300]})
         ch = r.get("chars", 0)
         et = est_tokens(r) if r else 0
         t["est_tokens"] += et
@@ -82,6 +122,8 @@ def collect(view, params):
                   "p95_ms": _p(v, .95), "max_ms": max(v) if v else None, "nonzero_exits": fails[(e, cmd)]}
                  for (e, cmd), v in hooks.items()]
 
+    repeats = _repeats(calls, seqs)
+
     rows = [{"tool": k, **v, "error_pct": _pct(v["errors"], v["calls"]),
              "avg_chars": v["result_chars"] // v["calls"] if v["calls"] else 0}
             for k, v in tools.items()]
@@ -89,7 +131,9 @@ def collect(view, params):
     return {
         "summary": {"tool_calls": total, "errors": sum(r["errors"] for r in rows),
                     "error_pct": _pct(sum(r["errors"] for r in rows), total),
-                    "hook_blocks": len(blocks),
+                    "hook_blocks": len(blocks), "repeat_groups": len(repeats),
+                    "loops": sum(1 for r in repeats if r["loop"]),
+                    "repeat_waste": sum(r["count"] - 1 for r in repeats),
                     "delegation_pct": _pct(sum(1 for b in blocks if b["delegated"]),
                                            sum(1 for b in blocks if b["delegated"] is not None))},
         "tools": sorted(rows, key=lambda r: -r["calls"]),
@@ -97,4 +141,34 @@ def collect(view, params):
         "interceptions": sorted(blocks, key=lambda b: -b["ts"])[:100],
         "interceptions_by_target": [{"routed_to": k, **v} for k, v in sorted(by_target.items())],
         "hooks": sorted(hook_rows, key=lambda r: -(r["runs"])),
+        "error_kinds": sorted(({"kind": k, "errors": v["errors"],
+                                "tools": ", ".join(f"{t} {n}" for t, n in sorted(v["tools"].items(), key=lambda x: -x[1]))}
+                               for k, v in kinds.items()), key=lambda r: -r["errors"]),
+        "failures": sorted(failures, key=lambda f: -f["ts"])[:100],
+        "repeats": repeats[:50],
     }
+
+
+def _repeats(calls, seqs):
+    groups = {}
+    for c in calls:
+        key = (c["session_id"], c["agent_id"], c["name"], c["input_hash"])
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {"tool": c["name"], "thread": c["agent_type"] or "main", "session_id": c["session_id"],
+                               "project": c["project"], "count": 0, "errors": 0, "first_ts": c["ts"],
+                               "input": (c["command"] or c.get("target") or c.get("description") or "")[:200]}
+        g["count"] += 1
+        g["errors"] += 1 if (c["result"] or {}).get("is_error") else 0
+        g["last_ts"] = c["ts"]
+    out = []
+    for (sid, aid, name, h), g in groups.items():
+        if g["count"] < REPEAT_MIN:
+            continue
+        streak = best = 0
+        for k in seqs[(sid, aid)]:
+            streak = streak + 1 if k == (name, h) else 0
+            best = max(best, streak)
+        out.append({**g, "streak": best, "loop": best >= REPEAT_MIN,
+                    "span_s": round(g["last_ts"] - g["first_ts"])})
+    return sorted(out, key=lambda r: (-r["loop"], -r["count"], -r["last_ts"]))
