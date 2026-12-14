@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from collectors import REGISTRY  # noqa: E402
-from collectors._pricing import price  # noqa: E402
-from collectors.cost_savings import cache_waste  # noqa: E402
+from collectors._pricing import price, unit_rates  # noqa: E402
+from collectors.cost_savings import cache_waste, idle_gaps  # noqa: E402
 from collectors.tool_and_hooks import error_kind  # noqa: E402
 from collectors.transcript_index import TranscriptIndex, parse_ts, prompt_text  # noqa: E402
 from test_transcript_index import SID, assistant, ts, usage, write  # noqa: E402
@@ -214,6 +214,84 @@ class CacheWasteTests(Base):
         write(self.main, [assistant("c5", 1010, "claude-opus-5-5", [], self._usage(1, 0, 100, 1))])  # reads 100 of c4's 300
         tot, _ = cache_waste(list(self.index().view().thread_list()), 0, now=self.t3 + 10_000)
         self.assertEqual(tot["tokens"], 200 + 200)
+
+
+def ttl_usage(cw, cr, ttl):
+    u = usage(1, cw, cr, 1)
+    u["cache_creation"] = {"ephemeral_5m_input_tokens": cw if ttl == "5m" else 0,
+                           "ephemeral_1h_input_tokens": cw if ttl == "1h" else 0}
+    return u
+
+
+class IdleGapTests(Base):
+    # Opus 5.5 per M: cache write 5m 5, 1h 8, read 0.20.
+    W5, W1, R = 5e-6, 8e-6, 0.2e-6
+
+    def gaps(self, rows, **kw):
+        write(self.main, rows)
+        return idle_gaps(list(self.index().view().thread_list()), 0, **kw)
+
+    def test_rebuild_after_break_longer_than_ttl(self):
+        g = self.gaps([
+            assistant("c1", 0, "claude-opus-5-5", [], ttl_usage(1000, 0, "1h")),
+            assistant("c2", 60, "claude-opus-5-5", [], ttl_usage(100, 1000, "1h")),     # 1 min: read
+            assistant("c3", 660, "claude-opus-5-5", [], ttl_usage(50, 1100, "1h")),     # 10 min: still read (1h TTL)
+            assistant("c4", 7960, "claude-opus-5-5", [], ttl_usage(1200, 0, "1h")),     # 2 h: 1150 rewritten
+        ])
+        self.assertEqual((g["rebuilds"], g["gaps_over_ttl"], g["rebuilt_tokens"]), (1, 1, 1150))
+        self.assertAlmostEqual(g["rebuild_cost_est"], round(1150 * (self.W1 - self.R), 4))
+        self.assertEqual([b["gaps"] for b in g["buckets"]], [1, 1, 0, 0, 0, 1])
+        self.assertEqual(g["events"][0]["gap_s"], 7300)
+        self.assertEqual(g["share_1h_pct"], 100.0)
+        # 1h premium on every write, except the 10-min break where only the 50 new tokens are written;
+        # a 5m cache would have rewritten the 1100 carried tokens there instead of reading them.
+        premium = (1000 + 100 + 50 + 1200) * (self.W1 - self.W5)
+        avoided = 1100 * (self.W5 - self.R)
+        self.assertAlmostEqual(g["premium_1h_est"], round(premium, 4))
+        self.assertAlmostEqual(g["avoided_by_1h_est"], round(avoided, 4))
+        self.assertAlmostEqual(g["net_1h_saves_est"], round(avoided - premium, 4), places=4)
+        self.assertAlmostEqual(g["cache_cost_5m_est"] - g["cache_cost_1h_est"], g["net_1h_saves_est"], places=3)
+
+    def test_five_minute_ttl_break(self):
+        g = self.gaps([
+            assistant("c1", 0, "claude-opus-5-5", [], ttl_usage(1000, 0, "5m")),
+            assistant("c2", 600, "claude-opus-5-5", [], ttl_usage(1100, 0, "5m")),      # 10 min: 1000 rewritten
+        ])
+        self.assertEqual((g["rebuilds"], g["rebuilt_tokens"], g["events"][0]["ttl"]), (1, 1000, "5m"))
+        self.assertAlmostEqual(g["rebuild_cost_est"], round(1000 * (self.W5 - self.R), 4))
+
+    def test_short_gap_rebuild_is_not_an_idle_cost(self):
+        g = self.gaps([  # rewritten within the TTL (e.g. compaction): not the break's fault
+            assistant("c1", 0, "claude-opus-5-5", [], ttl_usage(1000, 0, "5m")),
+            assistant("c2", 30, "claude-opus-5-5", [], ttl_usage(1000, 0, "5m")),
+        ])
+        self.assertEqual((g["rebuilds"], g["gaps_over_ttl"], g["rebuild_cost_est"]), (0, 0, 0))
+
+    def test_model_switch_is_not_a_break(self):
+        g = self.gaps([  # Opus, then Haiku two hours later: Haiku's cold cache is not a rebuild of Opus context
+            assistant("c1", 0, "claude-opus-5-5", [], ttl_usage(150_000, 0, "1h")),
+            assistant("c2", 7200, "claude-haiku-5-5", [], ttl_usage(20_000, 0, "1h")),
+            assistant("c3", 7260, "claude-opus-5-5", [], ttl_usage(1000, 0, "1h")),   # Opus again: 7260 s after c1
+        ])
+        self.assertEqual((g["rebuilds"], g["rebuilt_tokens"]), (1, 1000))
+        self.assertEqual(g["events"][0]["model"], "claude-opus-5-5")
+        self.assertEqual(sum(b["gaps"] for b in g["buckets"]), 1)
+
+    def test_partial_ttl_split_goes_to_default(self):
+        u = ttl_usage(1000, 0, "1h")
+        u["cache_creation"]["ephemeral_1h_input_tokens"] = 400  # 600 unsplit -> default TTL (5m)
+        g = self.gaps([assistant("c1", 0, "claude-opus-5-5", [], u)])
+        self.assertEqual(g["share_1h_pct"], 40.0)
+
+    def test_model_filter_and_unit_rates(self):
+        g = self.gaps([
+            assistant("c1", 0, "claude-opus-5-5", [], ttl_usage(1000, 0, "5m")),
+            assistant("c2", 600, "claude-opus-5-5", [], ttl_usage(1000, 0, "5m")),
+        ], ok=lambda m: "haiku" in m["model"])
+        self.assertEqual((g["rebuilds"], g["buckets"][1]["gaps"]), (0, 0))
+        m = {"model": "claude-haiku-5-5", "input_tokens": 0, "cache_creation_input_tokens": 200_000,
+             "cache_read_input_tokens": 0, "output_tokens": 0, "cache_write_5m": 200_000}
+        self.assertAlmostEqual(unit_rates(m)["cache_write_5m"] * 200_000, price(m)["total"])  # long-context tier
 
 
 if __name__ == "__main__":

@@ -73,7 +73,7 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
   rates sourced from the pricing page, not memory.
 - Exact figures: cost, cache savings, routing savings, cost per prompt. **Estimates** (label them as such in the UI): context
   isolation and claude-mem injected-context cost, both via `FileState.later_calls()` (re-reads until the next
-  compaction); wasted cache writes (`cost_savings.cache_waste`, only same-thread reads are seen); and tool-result tokens (`est_tokens`: text chars ÷ 4 + 1,600 per image, so base64 is never counted).
+  compaction); wasted cache writes (`cost_savings.cache_waste`, only same-thread reads are seen); idle-gap rebuilds and the 5m-vs-1h TTL comparison (`cost_savings.idle_gaps`); and tool-result tokens (`est_tokens`: text chars ÷ 4 + 1,600 per image, so base64 is never counted).
 - `collectors/claude_mem.py` reads `~/.claude-mem/claude-mem.db` **read-only** (`mode=ro`). It is the source of truth
   for observer cost, because most observer calls never reach a transcript. Hooks are attributed to plugins by
   parsing each installed plugin's `hooks/hooks.json` (`command` + `args` joined, exactly as transcripts record it).

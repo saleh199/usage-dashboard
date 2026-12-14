@@ -11,7 +11,7 @@ registerTab('cost_savings', {
     const cm = d.claude_mem;
     if (d.timeline.points.some(p => p.claude_mem)) famSeries.push(['claude_mem', 'claude-mem observer', UI.FAMILY.claude_mem]);
     const actual = d.scenarios[0].cost || 0;
-    const rt = d.reconciliation_totals;
+    const rt = d.reconciliation_totals, g = d.idle_gaps;
     return [
       UI.el('div', { class: 'card', style: 'grid-column: span 12; padding: 8px 16px' },
         UI.el('span', { class: 'sub' }, `${d.pricing.billing}. Rates: `, UI.el('a', { href: d.pricing.source, target: '_blank',
@@ -64,6 +64,24 @@ registerTab('cost_savings', {
           ['wasted_pct', 'Unread %', { num: true, fmt: UI.pct }], ['last_call_tokens', 'From last call', { num: true }],
           ['cost', 'Cost', { num: true, fmt: usd }], ['premium', 'Premium', { num: true, fmt: usd }]],
           { empty: 'No unread cache writes in this range.' })),
+      UI.tiles([
+        ['Rebuilt after breaks (est.)', usd(g.rebuild_cost_est), `${UI.fmt(g.rebuilt_tokens)} tokens rewritten after ` +
+          `${UI.fmt(g.rebuilds)} of ${UI.fmt(g.gaps_over_ttl)} breaks longer than the cache TTL · cost above a cache read`],
+        ['1h cache vs 5m (est.)', g.net_1h_saves_est == null ? '–' : (g.net_1h_saves_est >= 0 ? 'saves ' : 'costs ') +
+          usd(Math.abs(g.net_1h_saves_est)), `5m-only ${usd(g.cache_cost_5m_est)} vs 1h-only ${usd(g.cache_cost_1h_est)} ` +
+          `(cache reads + writes) · ${UI.pct(g.share_1h_pct)} of your writes are 1h now`],
+        ['1h premium vs rebuilds avoided (est.)', `${usd(g.premium_1h_est)} / ${usd(g.avoided_by_1h_est)}`,
+          'extra paid for 1h writes / rewrites that 5–60 min breaks would have needed on a 5m cache'],
+      ]),
+      UI.card('Breaks between calls (estimate)', 'Time between consecutive calls in a thread. Carried = earlier context the ' +
+        'next call sent again; rebuilt = the part written again because the break outlived the cache TTL', UI.table(g.buckets, [
+          ['bucket', 'Break'], ['gaps', 'Breaks', { num: true }], ['carried_tokens', 'Carried', { num: true }],
+          ['rebuilt_tokens', 'Rebuilt', { num: true }], ['rebuild_cost', 'Rebuild cost', { num: true, fmt: usd }]]), 'w6'),
+      UI.card('Costliest breaks (estimate)', 'Rebuild cost = rebuilt tokens × (cache write − cache read rate)', UI.table(g.events, [
+        ['ts', 'When', { fmt: UI.ago }], ['session_id', 'Session', { fmt: UI.short }], ['thread', 'Thread'],
+        ['project', 'Project'], ['gap_s', 'Break', { num: true, fmt: v => v >= 3600 ? (v / 3600).toFixed(1) + ' h' : Math.round(v / 60) + ' min' }],
+        ['ttl', 'TTL'], ['rebuilt_tokens', 'Rebuilt', { num: true }], ['cost', 'Cost', { num: true, fmt: usd }]],
+        { empty: 'No break in this range outlived the cache TTL.' }), 'w6'),
       UI.card('Sessions', 'claude-mem = its observer calls for the session + estimated cost of the context it injected (the latter is already inside Cost)', UI.table(d.sessions, [
         ['last_ts', 'Last call', { fmt: UI.ago }], ['session_id', 'Session', { fmt: UI.short }], ['project', 'Project'],
         ['calls', 'Calls', { num: true }], ['cost', 'Cost', { num: true, fmt: usd }],

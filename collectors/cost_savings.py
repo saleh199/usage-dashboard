@@ -20,13 +20,20 @@ Definitions, per deduplicated API call:
                   (or not yet read in full) are "pending", not wasted. Cost = what those writes were billed; premium = that cost
                   minus the same tokens at the plain input rate. Reads from other threads (a shared
                   system-prompt prefix) are not seen, so this leans high.
+  idle gaps       (estimate) for each pair of consecutive same-model calls in a thread: gap = time between them,
+                  carried = earlier context the later call resends = min(prefix, its cache_read + cache_write),
+                  rebuilt = min(its cache_write, prefix - its cache_read). A gap longer than the cache TTL
+                  with rebuilt > 0 costs rebuilt x (write rate - read rate). TTL comparison: the same calls
+                  priced with every cache write at 5m vs at 1h; a 5m-1h gap counts carried as read under 1h
+                  and rewritten under 5m, every other call keeps its actual read/write split. Gaps are
+                  measured between response timestamps, so breaks near a TTL boundary can be misfiled.
 """
 from __future__ import annotations
 
 import time
 from collections import Counter, defaultdict
 
-from ._pricing import price, rates_for, table
+from ._pricing import price, rates_for, table, unit_rates
 from .claude_mem import OBSERVER_PATH, injected_context, observer_calls
 from .transcript_index import est_tokens
 
@@ -98,6 +105,94 @@ def cache_waste(threads, since, now=None, ok=lambda m: True):
                          "last_call_tokens": row["last_call_tokens"]})
     rows.sort(key=lambda r: -r["cost"])
     return tot, rows
+
+
+GAP_BUCKETS = ((300, "< 5 min"), (900, "5–15 min"), (1800, "15–30 min"), (3600, "30–60 min"),
+               (7200, "1–2 h"), (float("inf"), "> 2 h"))
+
+
+def _ttl_split(m, default_ttl):
+    """(5m, 1h) cache-write tokens of a call; a missing or partial split goes to the default TTL, as in price()."""
+    cw, w1h, w5m = m["cache_creation_input_tokens"], m["cache_write_1h"] or 0, m["cache_write_5m"] or 0
+    rest = max(0, cw - w1h - w5m)
+    return (w5m, w1h + rest) if default_ttl == "1h" else (w5m + rest, w1h)
+
+
+def idle_gaps(threads, since, ok=lambda m: True):
+    """Cost of breaks longer than the cache TTL, and the same calls under an all-5m vs all-1h cache
+    (estimate; see module docstring). Returns a JSON-ready dict."""
+    default_ttl = table().get("default_cache_write_ttl") or "5m"
+    buckets = [{"bucket": label, "gaps": 0, "carried_tokens": 0, "rebuilt_tokens": 0, "rebuild_cost": 0.0}
+               for _, label in GAP_BUCKETS]
+    tot = {"rebuilt_tokens": 0, "rebuild_cost": 0.0, "rebuilds": 0, "gaps_over_ttl": 0,
+           "cache_5m": 0.0, "cache_1h": 0.0, "premium_1h": 0.0, "avoided_by_1h": 0.0,
+           "written_5m": 0, "written_1h": 0}
+    events = []
+    for fs, ctx in threads:
+        if OBSERVER_PATH in (ctx["cwd"] or ""):
+            continue
+        msgs = sorted((m for m in fs.messages.values() if rates_for(m["model"])), key=lambda m: m["seq"])
+        thread_ttl = fs.cache_write_ttl() or default_ttl
+        prev = {}  # per model: each model has its own cache, so a switch is not a break
+        for b in msgs:
+            a, prev[b["model"]] = prev.get(b["model"]), b
+            if b["ts"] < since or not ok(b):
+                continue
+            u = unit_rates(b)
+            cw, cr = b["cache_creation_input_tokens"], b["cache_read_input_tokens"]
+            w5m, w1h = _ttl_split(b, default_ttl)
+            tot["written_1h"] += w1h
+            tot["written_5m"] += w5m
+            mid = False  # a 5m-1h break: read under a 1h cache, rewritten under a 5m one
+            if a is not None:
+                gap = b["ts"] - a["ts"]
+                prefix = a["cache_read_input_tokens"] + a["cache_creation_input_tokens"]
+                carried = min(prefix, cr + cw)              # earlier context this call resends
+                rebuilt = min(cw, max(0, prefix - cr))       # ...that had to be written again
+                a5, a1 = _ttl_split(a, default_ttl)  # the earlier call's writes; a pure read keeps the thread's TTL
+                ttl = "1h" if a1 > a5 else "5m" if a5 else thread_ttl
+                w = u["cache_write_" + ttl]
+                bk = buckets[next(i for i, (hi, _) in enumerate(GAP_BUCKETS) if gap < hi)]
+                bk["gaps"] += 1
+                bk["carried_tokens"] += carried
+                mid = TTL_S["5m"] < gap <= TTL_S["1h"]
+                if gap > TTL_S[ttl]:
+                    tot["gaps_over_ttl"] += 1
+                    if rebuilt:
+                        extra = rebuilt * (w - u["cache_read"])
+                        bk["rebuilt_tokens"] += rebuilt
+                        bk["rebuild_cost"] += extra
+                        tot["rebuilt_tokens"] += rebuilt
+                        tot["rebuild_cost"] += extra
+                        tot["rebuilds"] += 1
+                        events.append({"ts": b["ts"], "session_id": ctx["session_id"],
+                                       "thread": ctx["agent_type"] or "main", "project": ctx["project"],
+                                       "gap_s": round(gap), "ttl": ttl, "model": b["model"],
+                                       "rebuilt_tokens": rebuilt, "cost": extra})
+            if mid:
+                new = cr + cw - carried
+                c5, c1 = (new + carried) * u["cache_write_5m"], new * u["cache_write_1h"] + carried * u["cache_read"]
+                tot["premium_1h"] += new * (u["cache_write_1h"] - u["cache_write_5m"])
+                tot["avoided_by_1h"] += carried * (u["cache_write_5m"] - u["cache_read"])
+            else:  # same reads and writes under either TTL, only the write rate differs
+                c5, c1 = cw * u["cache_write_5m"], cw * u["cache_write_1h"]
+                c5, c1 = c5 + cr * u["cache_read"], c1 + cr * u["cache_read"]
+                tot["premium_1h"] += cw * (u["cache_write_1h"] - u["cache_write_5m"])
+            tot["cache_5m"] += c5
+            tot["cache_1h"] += c1
+    for bk in buckets:
+        bk["rebuild_cost"] = _r(bk["rebuild_cost"])
+    events.sort(key=lambda e: -e["cost"])
+    for e in events:
+        e["cost"] = _r(e["cost"])
+    written = tot["written_5m"] + tot["written_1h"]
+    return {"rebuilt_tokens": tot["rebuilt_tokens"], "rebuild_cost_est": _r(tot["rebuild_cost"]),
+            "rebuilds": tot["rebuilds"], "gaps_over_ttl": tot["gaps_over_ttl"],
+            "share_1h_pct": _r(100 * tot["written_1h"] / written, 1) if written else None,
+            "cache_cost_5m_est": _r(tot["cache_5m"]), "cache_cost_1h_est": _r(tot["cache_1h"]),
+            "premium_1h_est": _r(tot["premium_1h"]), "avoided_by_1h_est": _r(tot["avoided_by_1h"]),
+            "net_1h_saves_est": _r(tot["cache_5m"] - tot["cache_1h"]),
+            "buckets": buckets, "events": events[:50]}
 
 
 def collect(view, params):
@@ -226,6 +321,7 @@ def collect(view, params):
     creds = Counter(fs.credential for fs, _ in threads if fs.credential)
     cache_sav = totals["nocache"] - totals["cost"]
     waste, waste_rows = cache_waste(threads, view.since, ok=view._ok_model)
+    gaps = idle_gaps(threads, view.since, ok=view._ok_model)
     t = table()
     return {
         "pricing": {"source": t.get("_source"), "fetched": t.get("_fetched"),
@@ -247,6 +343,7 @@ def collect(view, params):
             "cost_est": _r(waste["cost"]), "premium_est": _r(waste["premium"]),
             "pending_tokens": waste["pending_tokens"], "threads": waste_rows[:50],
         },
+        "idle_gaps": gaps,
         "claude_mem": {
             "observer_cost": _r(mem["observer_cost"]), "observer_calls": mem["observer_calls"], "source": mem["source"],
             "injected_cost_est": _r(inj_total["est_cost"]), "injected_tokens": inj_total["tokens"],
