@@ -44,7 +44,8 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
   `UI.generic`. Output must be JSON-serializable; sets become lists through `json.dumps(default=list)`. Results are
   cached per (module, query, index generation, 30 s window).
 - `public/index.html` is the shell: filters, tab nav, polling (`state.every`, 3 s default, 0 = never), and the `UI` kit (tables, tiles, `hbars` in
-  HTML, `stacked`/`lines` in SVG). SVG charts are drawn after insertion at the card's real pixel width
+  HTML, `stacked`/`lines` in SVG). Each tab leads with exactly one `UI.hero` (big figure that counts up on change, a `UI.say`
+  sentence, and a `UI.spark`/`UI.sbar`/`hbars` beside it); tiles take an optional tone (`good`/`watch`/`bad`, always icon + word). SVG charts are drawn after insertion at the card's real pixel width
   (`deferred`/`drawPending`), so text is never scaled. Keep that pattern rather than fixed viewBoxes. Colors are
   CSS variables in a fixed entity→color order (`UI.FAMILY`, `--series-N`), with separate dark and light values.
 

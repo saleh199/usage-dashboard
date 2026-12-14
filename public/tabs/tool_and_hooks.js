@@ -1,14 +1,28 @@
 // Renderer for collectors/tool_and_hooks.py
 registerTab('tool_and_hooks', {
   render(d, UI) {
-    const s = d.summary;
+    const s = d.summary, topKind = d.error_kinds[0];
+    const tone = s.error_pct == null ? null : s.error_pct > 10 ? 'bad' : s.error_pct > 3 ? 'watch' : 'good';
     return [
+      UI.hero({
+        key: 'toolerr', label: 'Tool calls that failed', value: s.error_pct, fmt: v => v == null ? '–' : v.toFixed(1) + '%', tone,
+        say: UI.say([UI.fmt(s.errors)], ' of ', [UI.fmt(s.tool_calls)], ` tool calls failed over ${UI.rangeText()}`,
+          topKind ? ['; the most common cause was ', [topKind.kind], ` (${topKind.errors}).`] : '.',
+          s.hook_blocks ? [' Hooks stopped ', [UI.fmt(s.hook_blocks)], ' calls and ', [UI.pct(s.delegation_pct)], ' were handed to the suggested subagent.'] : null),
+        side: UI.sbar([
+          { label: 'Succeeded', value: Math.max(0, s.tool_calls - s.errors), color: 'var(--series-1)' },
+          { label: 'Blocked by a hook', value: Math.min(s.hook_blocks, s.errors), color: 'var(--warning)', note: 'PreToolUse hook exited 2 and routed the work elsewhere' },
+          { label: 'Other errors', value: Math.max(0, s.errors - s.hook_blocks), color: 'var(--critical)' },
+        ], { caption: 'Every tool call, by outcome' }),
+      }),
       UI.tiles([
         ['Tool calls', UI.fmt(s.tool_calls)],
-        ['Tool errors', UI.fmt(s.errors), UI.pct(s.error_pct) + ' error rate'],
+        ['Tool errors', UI.fmt(s.errors), UI.pct(s.error_pct) + ' error rate', tone],
         ['Hook interceptions', UI.fmt(s.hook_blocks), 'PreToolUse blocks'],
-        ['Delegated after block', UI.pct(s.delegation_pct), 'named subagent spawned within 15 min'],
-        ['Repeated calls', UI.fmt(s.repeat_waste), `extra calls with the same input · ${UI.fmt(s.repeat_groups)} groups · ${UI.fmt(s.loops)} back-to-back loops`],
+        ['Delegated after block', UI.pct(s.delegation_pct), 'named subagent spawned within 15 min',
+          s.delegation_pct == null ? null : s.delegation_pct >= 80 ? 'good' : 'watch', s.delegation_pct >= 80 ? 'followed' : null],
+        ['Repeated calls', UI.fmt(s.repeat_waste), `extra calls with the same input · ${UI.fmt(s.repeat_groups)} groups · ${UI.fmt(s.loops)} back-to-back loops`,
+          s.loops ? 'bad' : s.repeat_waste ? 'watch' : null, s.loops ? 'loop' : null],
       ]),
       UI.card('Errors by kind', 'Hover for the tools involved', UI.hbars(d.error_kinds.map(k => ({
         label: k.kind, value: k.errors, tip: `${k.kind}: ${k.errors}\n${k.tools}` })), { color: 'var(--critical)' }), 'w4'),

@@ -6,13 +6,21 @@ registerTab('model_routing', {
       prompt: a.prompt + f.input + f.cache_write + f.cache_read, calls: a.calls + f.calls }), { total: 0, read: 0, prompt: 0, calls: 0 });
     const famSeries = fams.map(([k]) => [k, k[0].toUpperCase() + k.slice(1), UI.FAMILY[k] || UI.FAMILY.other]);
     const used = d.agents.filter(a => a.calls);
+    const hit = all.prompt ? 100 * all.read / all.prompt : null, mism = d.agents.filter(a => a.status === 'mismatch').length;
     return [
+      UI.hero({
+        key: 'cachehit', label: 'Prompt tokens served from cache', value: hit, fmt: v => v == null ? '–' : v.toFixed(1) + '%',
+        tone: hit == null ? null : hit >= 80 ? 'good' : hit >= 50 ? 'watch' : 'bad', flag: hit >= 80 ? 'healthy' : null,
+        say: UI.say([UI.fmt(all.total)], ` tokens over ${UI.rangeText()} in `, [UI.fmt(all.calls)], ' calls. Subagents handled ',
+          [UI.pct(d.offload_pct)], ' of the tokens', mism ? ['; ', [`${mism} agent${mism > 1 ? 's' : ''}`], ' ran on a model their definition doesn’t name.'] : '.'),
+        side: UI.sbar(UI.TOKENS.map(([k, l, c]) => ({ label: l, value: fams.reduce((a, [, f]) => a + (f[k] || 0), 0), color: c })),
+          { caption: 'Every token sent or received, by type' }),
+      }),
       UI.tiles([
         ['Total tokens', UI.fmt(all.total), `${UI.fmt(all.calls)} API calls (deduped)`],
-        ['Cache hit', UI.pct(all.prompt ? 100 * all.read / all.prompt : null), 'cache_read / prompt tokens'],
         ['Subagent offload', UI.pct(d.offload_pct), `${UI.fmt(d.split.subagent.total)} tokens in subagents`],
         ['Subagent runs', UI.fmt(d.recent_runs.length), `${used.length} of ${d.agents.length} agent types used`],
-        ['Routing mismatches', String(d.agents.filter(a => a.status === 'mismatch').length), 'model ≠ agent definition'],
+        ['Routing mismatches', String(mism), 'model ≠ agent definition', mism ? 'bad' : 'good', mism ? 'mismatch' : 'all match'],
       ]),
       UI.card('Tokens over time by model', `Stacked per ${d.timeline.bucket_s === 3600 ? 'hour' : 'day'} · all four token types`,
         [UI.legend(famSeries), UI.stacked(d.timeline.points, famSeries, { step: d.timeline.bucket_s })], 'w8'),

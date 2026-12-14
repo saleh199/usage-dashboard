@@ -12,21 +12,37 @@ registerTab('cost_savings', {
     if (d.timeline.points.some(p => p.claude_mem)) famSeries.push(['claude_mem', 'claude-mem observer', UI.FAMILY.claude_mem]);
     const actual = d.scenarios[0].cost || 0;
     const rt = d.reconciliation_totals, g = d.idle_gaps;
+    const wouldBe = (s.cost || 0) + (s.cache_savings || 0) + (s.routing_savings || 0) + (s.isolation_savings_est || 0);
+    const trend = UI.fillTime(d.timeline.points, d.timeline.bucket_s).map(p => {
+      const v = famSeries.reduce((a, [k]) => a + (p[k] || 0), 0);
+      return { v, tip: `${UI.time(p.t)}\n${usd(v)}` };
+    });
     return [
       UI.el('div', { class: 'card', style: 'grid-column: span 12; padding: 8px 16px' },
         UI.el('span', { class: 'sub' }, `${d.pricing.billing}. Rates: `, UI.el('a', { href: d.pricing.source, target: '_blank',
           style: 'color: var(--series-1)' }, 'Claude API pricing'), ` (fetched ${d.pricing.fetched}), editable in pricing.json.` +
           (s.unpriced_calls ? ` ${s.unpriced_calls} calls on unpriced models: ${Object.keys(s.unpriced_models).join(', ')}.` : ''))),
+      UI.hero({
+        key: 'cost', label: d.pricing.billing.startsWith('subscription') ? 'Cost · API-equivalent' : 'Cost', value: s.cost || 0, fmt: usd,
+        say: UI.say(`Spent over ${UI.rangeText()} in `, [UI.fmt(s.calls)], ' calls. ',
+          s.cache_savings_pct != null ? ['Prompt caching made it ', [UI.pct(s.cache_savings_pct) + ' cheaper'],
+            '; without caching, subagent routing and context isolation it would have been ', [usd(wouldBe)], '.'] : null),
+        side: [UI.spark(trend, { color: 'var(--series-1)' }),
+          UI.sbar([
+            { label: 'Actual cost', value: s.cost, color: 'var(--series-1)' },
+            { label: 'Saved by caching', value: s.cache_savings, color: 'var(--series-2)', note: 'Every prompt token at the plain input rate, minus actual' },
+            { label: 'Saved by routing', value: s.routing_savings, color: 'var(--series-7)', note: 'Subagents priced on the session’s main model, minus actual' },
+            { label: 'Isolation (est.)', value: s.isolation_savings_est, color: 'var(--series-6)', note: 'Subagent output kept out of the main context (estimate)' },
+          ], { fmt: usd, caption: `Where ${usd(wouldBe)} went: what you paid, and what each technique saved` })],
+      }),
       UI.tiles([
-        ['Cost', usd(s.cost), `${UI.fmt(s.calls)} calls · Claude Code ${usd(s.claude_code_cost)} + claude-mem ${usd(cm.observer_cost)}`],
+        ['Cost per call', usd(s.cost_per_call), `main thread ${usd(s.main_cost)} · subagents ${usd(s.subagent_cost)}`],
+        ['Subagent share', UI.pct(s.cost ? 100 * s.subagent_cost / s.cost : null), `${usd(s.subagent_cost)} of ${usd(s.cost)}`],
         ['claude-mem (est.)', usd(cm.total_est), `${UI.pct(cm.share_pct)} of cost · observer ${usd(cm.observer_cost)} ` +
           `(${UI.fmt(cm.observer_calls)} calls, ${cm.source}) + injected context ${usd(cm.injected_cost_est)} (est.)`],
-        ['Saved by prompt caching', usd(s.cache_savings), `${UI.pct(s.cache_savings_pct)} cheaper than uncached`],
-        ['Saved by subagent routing', usd(s.routing_savings), 'vs running subagents on the main model'],
-        ['Context isolation (est.)', usd(s.isolation_savings_est), 'subagent output kept out of main context'],
-        ['Subagent share', UI.pct(s.cost ? 100 * s.subagent_cost / s.cost : null), `${usd(s.subagent_cost)} of ${usd(s.cost)}`],
         ['Wasted cache writes (est.)', usd(d.cache_waste.cost_est), `${UI.fmt(d.cache_waste.wasted_tokens)} tokens never read before expiry ` +
-          `(${UI.pct(d.cache_waste.wasted_pct)} of writes) · ${usd(d.cache_waste.premium_est)} above plain input`],
+          `(${UI.pct(d.cache_waste.wasted_pct)} of writes) · ${usd(d.cache_waste.premium_est)} above plain input`,
+          (d.cache_waste.wasted_pct || 0) > 20 ? 'watch' : null],
       ]),
       UI.tiles(d.by_model.map(m => [
         UI.el('span', { class: 'badge' }, UI.el('i', { style: `background:${UI.FAMILY[familyOf(m.model)] || UI.FAMILY.other}` }), prettyModel(m.model)),
@@ -66,10 +82,12 @@ registerTab('cost_savings', {
           { empty: 'No unread cache writes in this range.' })),
       UI.tiles([
         ['Rebuilt after breaks (est.)', usd(g.rebuild_cost_est), `${UI.fmt(g.rebuilt_tokens)} tokens rewritten after ` +
-          `${UI.fmt(g.rebuilds)} of ${UI.fmt(g.gaps_over_ttl)} breaks longer than the cache TTL · cost above a cache read`],
+          `${UI.fmt(g.rebuilds)} of ${UI.fmt(g.gaps_over_ttl)} breaks longer than the cache TTL · cost above a cache read`,
+          g.rebuild_cost_est > 0 ? 'watch' : null],
         ['1h cache vs 5m (est.)', g.net_1h_saves_est == null ? '–' : (g.net_1h_saves_est >= 0 ? 'saves ' : 'costs ') +
           usd(Math.abs(g.net_1h_saves_est)), `5m-only ${usd(g.cache_cost_5m_est)} vs 1h-only ${usd(g.cache_cost_1h_est)} ` +
-          `(cache reads + writes) · ${UI.pct(g.share_1h_pct)} of your writes are 1h now`],
+          `(cache reads + writes) · ${UI.pct(g.share_1h_pct)} of your writes are 1h now`,
+          g.net_1h_saves_est == null ? null : g.net_1h_saves_est >= 0 ? 'good' : 'watch', g.net_1h_saves_est >= 0 ? 'pays off' : 'costs more'],
         ['1h premium vs rebuilds avoided (est.)', `${usd(g.premium_1h_est)} / ${usd(g.avoided_by_1h_est)}`,
           'extra paid for 1h writes / rewrites that 5–60 min breaks would have needed on a 5m cache'],
       ]),

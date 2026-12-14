@@ -6,12 +6,22 @@ registerTab('sessions', {
     const s = d.summary, usd = UI.usd, det = d.detail;
     const pick = sid => { selectedSession = sid; UI.rerender(); };
     const promptCell = (v, r) => UI.el('span', { title: v }, (r.kind && r.kind !== 'human' ? `[${r.kind}] ` : '') + (v.length > 140 ? v.slice(0, 140) + '…' : v));
+    const clip = (v, n) => !v ? '–' : v.length > n ? v.slice(0, n) + '…' : v, top = d.top_prompts[0];
     const dur = v => v == null ? '–' : v < 90 ? v + 's' : v < 5400 ? Math.round(v / 60) + 'm' : (v / 3600).toFixed(1) + 'h';
     const out = [
+      UI.hero({
+        key: 'prompt', label: 'Average cost per prompt', value: s.avg_prompt_cost || 0, fmt: usd,
+        say: UI.say([UI.fmt(s.prompts)], ' prompts over ', [UI.fmt(s.sessions)], ` sessions cost `, [usd(s.cost)],
+          ` in ${UI.rangeText()}.`, s.median_prompt_cost != null ? [' Half cost less than ', [usd(s.median_prompt_cost)]] : null,
+          top ? ['; the priciest, “', clip(top.text, 60), '”, cost ', [usd(top.cost)], '.'] : s.median_prompt_cost != null ? '.' : null),
+        side: [UI.el('div', { class: 'cap' }, 'Most expensive prompts, including the subagents each one started'),
+          UI.hbars(d.top_prompts.slice(0, 6).map(p => ({ label: clip(p.text, 48), value: p.cost,
+            tip: `${p.text}\n${usd(p.cost)} · ${p.calls} calls · ${UI.time(p.ts)}` })), { fmtV: usd })],
+      }),
       UI.tiles([
         ['Sessions', UI.fmt(s.sessions), `${usd(s.cost)} in this range`],
         ['Prompts', UI.fmt(s.prompts), 'turns started by you or a notification'],
-        ['Avg cost per prompt', usd(s.avg_prompt_cost), `median ${usd(s.median_prompt_cost)}`],
+        ['Median prompt', usd(s.median_prompt_cost), `average ${usd(s.avg_prompt_cost)}`],
         ['Most expensive prompt', usd(s.max_prompt_cost), 'including the subagents it spawned'],
       ]),
       UI.card('Most expensive prompts', 'Every call of the turn (main thread + subagents it spawned). Click a row to open its session', UI.table(d.top_prompts, [

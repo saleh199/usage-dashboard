@@ -13,8 +13,17 @@ registerTab('claude_mem', {
         `Observer cost from ${s.observer_source}` + (db.available ? ` (${db.path}, read-only)` : '') +
         (billing ? ` · billing: ${billing}${billing === 'subscription' ? ' → API-equivalent, not billed per token' : ''}` : '') +
         ` · observer health: `, healthBadge)),
+      UI.hero({
+        key: 'mem', label: 'What claude-mem cost (est.)', value: s.total_cost_est || 0, fmt: usd,
+        say: UI.say([UI.pct(s.share_pct)], ' of your ', [usd(s.your_cost)], ` Claude Code cost over ${UI.rangeText()}. `, pr.observations != null ? 'It recorded ' : null,
+          pr.observations != null ? [[UI.fmt(pr.observations)], ' observations and made'] : 'It made', ' you wait ', [`${s.hook_time_s}s`], ' on blocking hooks.'),
+        side: UI.sbar([
+          { label: 'Your sessions', value: Math.max(0, (s.your_cost || 0) - (s.injected_cost_est || 0)), color: 'var(--series-1)' },
+          { label: 'Injected context (est.)', value: s.injected_cost_est, color: 'var(--series-4)', note: 'Already inside your sessions’ cost' },
+          { label: 'Observer calls', value: s.observer_cost, color: UI.FAMILY.claude_mem, note: 'claude-mem’s own model calls' },
+        ], { fmt: usd, caption: 'Your Claude Code cost plus claude-mem’s observer' }),
+      }),
       UI.tiles([
-        ['claude-mem cost (est.)', usd(s.total_cost_est), `${UI.pct(s.share_pct)} of your ${usd(s.your_cost)} Claude Code cost`],
         ['Observer LLM calls', usd(s.observer_cost), `${UI.fmt(ob.calls)} calls · ${(ob.by_model || []).map(m => m.model.replace(/^claude-/, '')).join(', ') || '–'}`],
         ['Context injected', UI.fmt(s.injected_tokens) + ' tok', `${s.injections} injections · ~${usd(s.injected_cost_est)} incl. re-reads`],
         ['Blocking hook time', `${s.hook_time_s}s`, `${UI.fmt(s.hook_runs)} hook runs`],
