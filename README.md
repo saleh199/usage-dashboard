@@ -1,0 +1,152 @@
+# Claude Code Observability & Token Dashboard
+
+A local, zero-dependency (Python 3 stdlib only) dashboard over your Claude Code transcripts in
+`~/.claude/projects/`. It polls live (every 3 s by default; 10 s to 5 min or Never from the header menu) and re-reads only appended bytes of changed files.
+
+```
+python3 server.py                 # http://127.0.0.1:8765/
+python3 server.py --port 9000 --projects /path/to/projects
+python3 -m unittest discover -s tests -v   # unit tests (synthetic fixtures)
+python3 verify_routing.py [--session <id>] # end-to-end check of hook + subagent routing
+```
+
+Data stays on your machine: the server binds to `127.0.0.1` and only reads files.
+
+## Tabs
+
+| Tab | Collector | What it shows |
+|---|---|---|
+| Cost & Savings | `collectors/cost_savings.py` | API-equivalent cost per call, savings from prompt caching, subagent routing and context isolation (estimate), claude-mem's share of cost, cost over time, reconciliation with Claude Code's own `costUSD` |
+| Model Routing | `collectors/model_routing.py` | Tokens by model family over time, cache hit %, main vs subagent split, each agent definition's `model:` vs the model its runs actually used, recent subagent runs linked to their parent session |
+| Tools & Hooks | `collectors/tool_and_hooks.py` | Tool call frequency and error rate, result bloat (chars ÷ 4 ≈ tokens returned into context), PreToolUse interceptions (e.g. `route-noisy-bash.py`) and whether the named subagent was spawned within 15 min, hook latency (avg/p95/max) |
+| Context Health | `collectors/context_health.py` | Per-call context growth for any thread (main session or one subagent run), cache busts, and uncached spikes over `?spike=` (default 10k) |
+| claude-mem | `collectors/claude_mem.py` | What the claude-mem plugin costs and does. Its own Haiku calls are priced from `~/.claude-mem/claude-mem.db` (`observer_model_calls`, opened read-only). The tab also shows the context it injects into your sessions (tokens, plus estimated cost including re-reads), its hooks (blocking vs async, with latency), its observations, summaries and captured prompts and tool uses, and observer health |
+
+Shared filters in the header (`?range=1h|6h|24h|7d|30d|all&project=&model=&session=`) are applied by
+the server before any collector runs, so every module gets them for free.
+
+## Cost & savings
+
+Every deduplicated API call is priced from **`pricing.json`**. It holds Claude API list prices (source URL and
+fetch date are in the file), and the server reloads it whenever you edit it. Pricing covers each token type
+separately: input, cache writes split by `usage.cache_creation.ephemeral_5m/1h_input_tokens`, cache reads and
+output. It also covers the Haiku 5.5 tier above 100K prompt tokens, fast mode (`usage.speed`), the US routing
+multiplier (`usage.inference_geo`) and web search ($10 per 1k). Model ids match by longest prefix.
+
+| Figure | Definition |
+|---|---|
+| Cost | `price(call)` summed |
+| Saved by prompt caching | cost with every prompt token at the base input rate, minus actual |
+| Saved by subagent routing | each subagent call priced on its session's main model (same token counts), minus actual |
+| Context isolation (est.) | per subagent run: (tool-result chars ÷ 4 + output tokens) × (one cache write + one cache read for each later main-thread call until the next compaction), at main-model rates. This is an estimate of what the work would have cost had it been done in the main context. |
+| claude-mem (est.) | observer calls priced from `~/.claude-mem/claude-mem.db` (exact; they replace the observer-session transcripts so nothing is counted twice, and fall back to those transcripts without the DB) + the injected-context estimate from the claude-mem tab. The injected part is already inside your sessions' cost. "Without claude-mem" subtracts both. Any savings from claude-mem recalling earlier work aren't measured, because transcripts have no counterfactual for them. |
+
+**Signed in with a Claude subscription?** If so, these are API-equivalent figures, not your bill.
+The tab detects `credential: login` and says so.
+
+**Reconciliation.** Claude Code writes its own running cost into transcripts (`type: "cost-state"`,
+cumulative per process). The tab compares it with the transcript-derived cost per thread. Small sessions match
+to the cent. The difference on long sessions is side calls that leave no assistant line: compaction summaries,
+"away" recaps (logged only as request ids in `subagents/model-calls/calls.jsonl.record`) and title generation.
+
+## Transcript schema notes (verified on Claude Code 2.1.34x)
+
+* Main thread: `~/.claude/projects/<project-slug>/<sessionId>.jsonl`.
+* Subagents: `<project-slug>/<sessionId>/subagents/agent-<agentId>.jsonl`, plus
+  `agent-<agentId>.meta.json` with `agentType`, `model` and `toolUseId`. If the meta file is missing, the name
+  falls back to the parent's `Agent` tool_use `subagent_type`, joined through `toolUseResult.agentId`.
+  `subagents/model-calls/*.record` files are internal and skipped.
+* **Streaming dedup:** one API response is written as several `assistant` lines (one per content block) that
+  share `message.id`, each repeating `usage`. Lines are merged by `message.id`, keeping the max of each of
+  `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` and `output_tokens`. The status bar
+  shows raw lines next to deduplicated calls.
+* A hook that exits 2 appears as an error `tool_result`:
+  `PreToolUse:Bash hook error: ["<hook>"]: <stderr>`. The target subagent is taken from `` `name` subagent `` in stderr.
+* Hook successes are `attachment` lines with `attachment.type == "hook_success"` (with `durationMs`).
+
+## Architecture
+
+```
+server.py                    HTTP + shared filters -> View -> collector -> JSON
+collectors/
+  transcript_index.py        TranscriptIndex: incremental scan, per-file byte offsets, dedup
+                             View: filtered read API  -> messages() (each priced) / tool_calls() / hook_runs() /
+                             injections() / reported_costs() / thread_list()
+  __init__.py                auto-discovers every module with collect(view, params) -> REGISTRY
+  _pricing.py                price(call[, model=, cache=]) from pricing.json (helper, not a collector)
+  cost_savings.py, model_routing.py, tool_and_hooks.py, context_health.py, claude_mem.py   (tab order 5/10/20/30/40)
+pricing.json                 per-model rates, reloaded on change
+public/
+  index.html                 shell: filters, tabs, polling (3 s default, selectable, or never), UI kit (tables, tiles, SVG charts, tooltips)
+  tabs/<collector id>.js     one renderer per collector (optional)
+tests/                       unittest suite on synthetic transcripts
+verify_routing.py            E2E routing check against the live API
+```
+
+Results are cached per (module, query, index generation), so polling an unchanged index costs one `stat()` per file.
+
+## Adding a collector + tab
+
+1. **Collector**: create `collectors/burn_rate.py`:
+
+   ```python
+   MODULE = {"id": "burn_rate", "title": "Burn Rate", "order": 50}   # order = tab position (existing: 5-40)
+
+   def collect(view, params):
+       # view is already filtered by range/project/model/session; params = raw query string dict
+       per_hour = {}
+       for m in view.messages():           # deduplicated API calls with thread context
+           h = int(m["ts"] // 3600 * 3600)
+           per_hour[h] = per_hour.get(h, 0) + m["output_tokens"]
+       limit = int(params.get("limit", 200_000))
+       return {"points": [{"t": t, "output": v} for t, v in sorted(per_hour.items())],
+               "over_limit": [t for t, v in per_hour.items() if v > limit]}
+   ```
+
+   Restart the server. The module now serves `/api/m/burn_rate` and gets a tab, drawn by the generic renderer
+   (scalars become tiles, lists of objects become tables).
+
+2. **Custom tab (optional)**: create `public/tabs/burn_rate.js` (no restart needed, just reload the page):
+
+   ```js
+   registerTab('burn_rate', {
+     params: () => ({ limit: 150000 }),          // extra query params for this module
+     render: (d, UI) => [
+       UI.tiles([['Hours over limit', d.over_limit.length]]),
+       UI.card('Output tokens per hour', null,
+         UI.stacked(d.points, [['output', 'Output', 'var(--series-1)']])),
+     ],
+   });
+   ```
+
+   UI kit: `UI.tiles`, `UI.card(title, sub, body, 'w4'|'w6'|'w8')`, `UI.table(rows, cols, {onRow, selected})`,
+   `UI.stacked`, `UI.hbars`, `UI.lines`, `UI.legend`, `UI.badge`, `UI.fmt`, `UI.pct`, `UI.time`, `UI.rerender()`.
+   Colors are CSS variables (`--series-1..8` in a fixed order, plus `--good/--warning/--serious/--critical`)
+   with separate dark and light values.
+
+3. **Need a new raw field?** Add it in `FileState._assistant/_user/feed` (`transcript_index.py`) and expose it
+   through a `View` method, so every collector reads the same normalized events.
+
+Ideas that fit this shape: MCP/plugin baseline bloat (first-call `cache_creation` per session vs. enabled plugins),
+hook latency budgets (`hook_runs()`), burn-rate alerts, and tool error-rate trends.
+
+### claude-mem notes
+
+* **Observer cost:** claude-mem's own model calls are priced exactly from the database, which records full token
+  usage per call. Most of those calls never appear in `~/.claude/projects`. The few observer sessions that do
+  appear as transcripts (under `~/.claude-mem/observer-sessions`) are also counted in the other tabs.
+* **Hooks:** hooks are attributed to plugins by reading each installed plugin's `hooks/hooks.json`
+  (`command` + `args`, plus the `async` flag). Only blocking hooks count toward "blocking hook time".
+* **Injected context:** a `hook_additional_context` text item counts as claude-mem's if its text matches
+  claude-mem's markers. Superpowers' SessionStart block is excluded.
+
+## Configuration
+
+| Env / flag | Default | Purpose |
+|---|---|---|
+| `--projects` / `CLAUDE_PROJECTS_DIR` | `~/.claude/projects` | transcript root |
+| `--host`, `--port` | `127.0.0.1`, `8765` | bind address |
+| `CLAUDE_AGENT_DIRS` | — | extra agent-definition dirs (`:`-separated), e.g. a repo's `.claude/agents` |
+| `?spike=` | `10000` | uncached-token spike threshold (Context Health) |
+| `CLAUDE_MEM_DB` / `CLAUDE_MEM_HOME` | `~/.claude-mem/claude-mem.db` | claude-mem database and data dir |
+| `CLAUDE_PLUGINS_DIR` | `~/.claude/plugins` | where plugin `hooks.json` files are read for hook attribution |

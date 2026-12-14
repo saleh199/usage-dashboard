@@ -1,0 +1,210 @@
+"""Cost (API list-price equivalent, from pricing.json) and savings from prompt caching, subagent
+model routing, and subagent context isolation (estimate).
+
+Definitions, per deduplicated API call:
+  cost            price(call) - exact token-type rates incl. 5m/1h cache writes, Haiku >100K tier,
+                  fast mode, inference_geo and web search.
+  cache savings   price(call, cache=False) - cost   (all prompt tokens at the base input rate)
+  routing savings for subagent calls on a model other than the session's main model:
+                  price(call, model=main_model) - cost   (same token counts assumed)
+  isolation (est) per subagent run: tokens the run kept out of the main context
+                  (its tool-result chars / 4 + its output tokens) x (one cache write + one cache read
+                  for every later main-thread call until the next compaction), at main-model rates.
+  claude-mem      observer calls priced from ~/.claude-mem/claude-mem.db (exact; replaces the observer-session
+                  transcripts, which only hold a fraction of those calls) + context it injected into your
+                  sessions (est., same method as isolation). The injected part is already inside your sessions'
+                  cost, so it is shown as "of which", never added twice.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+
+from ._pricing import price, rates_for, table
+from .claude_mem import OBSERVER_PATH, injected_context, observer_calls
+from .transcript_index import est_tokens
+
+MODULE = {"id": "cost_savings", "title": "Cost & Savings", "order": 5}
+
+PARTS = ("input", "cache_write_5m", "cache_write_1h", "cache_read", "output", "web_search")
+
+
+def _r(x, n=4):
+    return round(x, n) if x is not None else None
+
+
+def _main_model(fs):
+    c = Counter(m["model"] for m in fs.messages.values() if rates_for(m["model"]))
+    return c.most_common(1)[0][0] if c else None
+
+
+def collect(view, params):
+    threads = list(view.thread_list())
+    main_fs = {ctx["session_id"]: fs for fs, ctx in threads if not ctx["is_subagent"]}
+    main_model = {sid: _main_model(fs) for sid, fs in main_fs.items()}
+
+    totals = {"cost": 0.0, "nocache": 0.0, "routing_savings": 0.0, "calls": 0, "unpriced_calls": 0,
+              "main_cost": 0.0, "subagent_cost": 0.0}
+    unpriced = Counter()
+    by_model = defaultdict(lambda: {"calls": 0, **{p: 0.0 for p in PARTS}, "total": 0.0, "nocache": 0.0})
+    by_agent = defaultdict(lambda: {"runs": set(), "calls": 0, "cost": 0.0, "on_main": 0.0,
+                                    "routing_savings": 0.0, "isolation_savings": 0.0, "models": set()})
+    sessions = defaultdict(lambda: {"calls": 0, "cost": 0.0, "cache_savings": 0.0, "routing_savings": 0.0,
+                                    "isolation_savings": 0.0, "claude_mem": 0.0, "project": None,
+                                    "last_ts": 0})
+    obs_db = observer_calls(view)  # None when claude-mem.db is unavailable -> fall back to its transcripts
+    mem = {"observer_cost": 0.0, "observer_calls": 0, "source": "claude-mem.db" if obs_db is not None else "transcripts"}
+    msgs = []
+    for m in view.messages():
+        if OBSERVER_PATH in (m["cwd"] or ""):
+            if obs_db is not None:
+                continue  # counted from the DB below
+            m = {**m, "claude_mem": True}
+        msgs.append(m)
+    for r in obs_db or []:  # shaped like a transcript call, so the loop below prices it the same way
+        msgs.append({"ts": r["ts"], "model": r["model"], "family": r["family"], "cost": r["cost"],
+                     "nocache": r["nocache"], "calls": r["calls"], "is_subagent": False,
+                     "session_id": r["content_session_id"], "project": None, "claude_mem": True})
+    span = (max(m["ts"] for m in msgs) - min(m["ts"] for m in msgs)) if msgs else 0
+    bucket_s = 3600 if span <= 3 * 86400 else 86400
+    timeline = defaultdict(lambda: defaultdict(float))
+
+    for m in msgs:
+        c = m["cost"]
+        if c is None:
+            if m["family"] != "synthetic":
+                totals["unpriced_calls"] += 1
+                unpriced[m["model"]] += 1
+            continue
+        nc = m["nocache"] if "nocache" in m else price(m, cache=False)["total"]
+        n = m.get("calls", 1)
+        totals["calls"] += n
+        totals["cost"] += c["total"]
+        totals["nocache"] += nc
+        bm = by_model[c["priced_as"]]
+        bm["calls"] += n
+        for p in PARTS:
+            bm[p] += c[p]
+        bm["total"] += c["total"]
+        bm["nocache"] += nc
+        if m.get("claude_mem"):
+            mem["observer_cost"] += c["total"]
+            mem["observer_calls"] += n
+            timeline[int(m["ts"] // bucket_s * bucket_s)]["claude_mem"] += c["total"]
+            if m["session_id"]:
+                sessions[m["session_id"]]["claude_mem"] += c["total"]
+            continue
+        totals["subagent_cost" if m["is_subagent"] else "main_cost"] += c["total"]
+        s = sessions[m["session_id"]]
+        s["calls"] += 1
+        s["cost"] += c["total"]
+        s["cache_savings"] += nc - c["total"]
+        s["project"] = m["project"]
+        s["last_ts"] = max(s["last_ts"], m["ts"])
+        timeline[int(m["ts"] // bucket_s * bucket_s)][m["family"]] += c["total"]
+        if m["is_subagent"]:
+            a = by_agent[m["agent_type"] or "unknown"]
+            a["runs"].add(m["agent_id"])
+            a["calls"] += 1
+            a["cost"] += c["total"]
+            a["models"].add(m["family"])
+            mm = main_model.get(m["session_id"])
+            on_main = price(m, model=mm)["total"] if mm else c["total"]
+            a["on_main"] += on_main
+            a["routing_savings"] += on_main - c["total"]
+            s["routing_savings"] += on_main - c["total"]
+            totals["routing_savings"] += on_main - c["total"]
+
+    # Context-isolation estimate, per subagent run that has calls in range.
+    isolation_total = 0.0
+    runs = []
+    for fs, ctx in threads:
+        if not ctx["is_subagent"]:
+            continue
+        in_range = [m for m in fs.messages.values() if m["ts"] >= view.since]
+        mfs = main_fs.get(ctx["session_id"])
+        mm = main_model.get(ctx["session_id"])
+        if not in_range or not mfs or not mm:
+            continue
+        end = max(m["ts"] for m in fs.messages.values())
+        kept = sum(est_tokens(r) for r in fs.tool_results.values()) + sum(m["output_tokens"] for m in fs.messages.values())
+        later = mfs.later_calls(end)
+        _, r = rates_for(mm)
+        ttl = mfs.cache_write_ttl() or table().get("default_cache_write_ttl")
+        write = r["cache_write_1h"] if ttl == "1h" else r["cache_write_5m"]
+        est = kept * (write + later * r["cache_read"]) / 1e6
+        isolation_total += est
+        by_agent[ctx["agent_type"] or "unknown"]["isolation_savings"] += est
+        sessions[ctx["session_id"]]["isolation_savings"] += est
+        runs.append({"agent_type": ctx["agent_type"], "session_id": ctx["session_id"], "kept_tokens": kept,
+                     "later_main_calls": later, "isolation_savings": _r(est), "main_model": mm})
+
+    # Context claude-mem injected into your sessions (estimate; already part of their cost above).
+    _, inj_total, _, inj_by_session = injected_context(view)
+    for sid, est in inj_by_session.items():
+        sessions[sid]["claude_mem"] += est
+    mem_total = mem["observer_cost"] + inj_total["est_cost"]
+    # Observer calls for sessions outside the view (or none) have no session row of their own.
+    sessions = {k: v for k, v in sessions.items() if k and v["calls"]}
+
+    # Reconciliation against Claude Code's own cost-state (all time, per thread file).
+    recon = []
+    for rc in view.reported_costs():
+        fs = next(f for f, c in threads if c["session_id"] == rc["session_id"] and c["agent_id"] == rc["agent_id"])
+        computed = sum((price(m) or {}).get("total", 0) for m in fs.messages.values())
+        recon.append({"session_id": rc["session_id"], "thread": rc["agent_type"] or "main", "project": rc["project"],
+                      "reported_usd": _r(rc["reported_usd"]), "computed_usd": _r(computed),
+                      "delta_pct": _r(100 * (computed - rc["reported_usd"]) / rc["reported_usd"], 1)
+                      if rc["reported_usd"] else None})
+    recon.sort(key=lambda r: -(r["reported_usd"] or 0))
+
+    rec_tot = {"reported": sum(r["reported_usd"] or 0 for r in recon), "computed": sum(r["computed_usd"] or 0 for r in recon)}
+    for r in recon:
+        r["not_in_transcript_usd"] = _r((r["reported_usd"] or 0) - (r["computed_usd"] or 0))
+    creds = Counter(fs.credential for fs, _ in threads if fs.credential)
+    cache_sav = totals["nocache"] - totals["cost"]
+    t = table()
+    return {
+        "pricing": {"source": t.get("_source"), "fetched": t.get("_fetched"),
+                    "billing": "subscription login: API-equivalent cost, not billed per token"
+                    if creds and set(creds) == {"login"} else "API list price (your contract may differ)"},
+        "summary": {
+            "cost": _r(totals["cost"]), "calls": totals["calls"], "unpriced_calls": totals["unpriced_calls"],
+            "unpriced_models": dict(unpriced), "main_cost": _r(totals["main_cost"]),
+            "subagent_cost": _r(totals["subagent_cost"]),
+            "cache_savings": _r(cache_sav),
+            "cache_savings_pct": _r(100 * cache_sav / totals["nocache"], 1) if totals["nocache"] else None,
+            "routing_savings": _r(totals["routing_savings"]), "isolation_savings_est": _r(isolation_total),
+            "cost_per_call": _r(totals["cost"] / totals["calls"], 5) if totals["calls"] else None,
+            "claude_code_cost": _r(totals["main_cost"] + totals["subagent_cost"]),
+        },
+        "claude_mem": {
+            "observer_cost": _r(mem["observer_cost"]), "observer_calls": mem["observer_calls"], "source": mem["source"],
+            "injected_cost_est": _r(inj_total["est_cost"]), "injected_tokens": inj_total["tokens"],
+            "total_est": _r(mem_total),
+            "share_pct": _r(100 * mem_total / totals["cost"], 1) if totals["cost"] else None,
+        },
+        "scenarios": [
+            {"scenario": "Actual (with caching + subagent routing)", "cost": _r(totals["cost"])},
+            {"scenario": "Subagents on the main model", "cost": _r(totals["cost"] + totals["routing_savings"])},
+            {"scenario": "Subagent work done in main context (est.)",
+             "cost": _r(totals["cost"] + totals["routing_savings"] + isolation_total)},
+            {"scenario": "No prompt caching", "cost": _r(totals["nocache"])},
+            {"scenario": "Without claude-mem (est.)", "cost": _r(totals["cost"] - mem_total)},
+        ],
+        "by_model": sorted(({"model": k, **{p: _r(v[p]) for p in PARTS}, "calls": v["calls"], "total": _r(v["total"]),
+                             "nocache": _r(v["nocache"]), "cache_savings": _r(v["nocache"] - v["total"])}
+                            for k, v in by_model.items()), key=lambda r: -r["total"]),
+        "by_agent": sorted(({"agent_type": k, "runs": len(v["runs"]), "calls": v["calls"], "models": sorted(v["models"]),
+                             "cost": _r(v["cost"]), "on_main_model": _r(v["on_main"]),
+                             "routing_savings": _r(v["routing_savings"]),
+                             "isolation_savings_est": _r(v["isolation_savings"])}
+                            for k, v in by_agent.items()), key=lambda r: -(r["cost"] or 0)),
+        "isolation_runs": sorted(runs, key=lambda r: -(r["isolation_savings"] or 0))[:50],
+        "sessions": sorted(({"session_id": k, **{f: _r(v[f]) if isinstance(v[f], float) else v[f] for f in v}}
+                            for k, v in sessions.items()), key=lambda r: -r["last_ts"])[:100],
+        "timeline": {"bucket_s": bucket_s, "points": [{"t": k, **{f: _r(x, 6) for f, x in v.items()}}
+                                                      for k, v in sorted(timeline.items())]},
+        "reconciliation": recon[:100],
+        "reconciliation_totals": {"reported_usd": _r(rec_tot["reported"]), "computed_usd": _r(rec_tot["computed"]),
+                                  "not_in_transcript_usd": _r(rec_tot["reported"] - rec_tot["computed"])},
+    }

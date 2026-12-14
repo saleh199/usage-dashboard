@@ -1,0 +1,118 @@
+"""Model routing: tokens per model family, cache hit %, main vs subagent split, and whether each
+subagent ran on the model its definition asks for (~/.claude/agents/*.md frontmatter `model:`)."""
+from __future__ import annotations
+
+import os
+import re
+from collections import defaultdict
+from pathlib import Path
+
+from .transcript_index import USAGE_FIELDS, model_family
+
+MODULE = {"id": "model_routing", "title": "Model Routing", "order": 10}
+
+SHORT = {"input_tokens": "input", "cache_creation_input_tokens": "cache_write",
+         "cache_read_input_tokens": "cache_read", "output_tokens": "output"}
+
+
+def agent_definitions() -> dict:
+    """name -> {"model": alias, "family": ..., "path": ...} from user + extra agent dirs."""
+    dirs = [Path.home() / ".claude" / "agents"]
+    dirs += [Path(p) for p in os.environ.get("CLAUDE_AGENT_DIRS", "").split(os.pathsep) if p]
+    defs = {}
+    for d in dirs:
+        for f in sorted(d.glob("*.md")) if d.is_dir() else []:
+            text = f.read_text(errors="replace")
+            fm = re.match(r"^---\n(.*?)\n---", text, re.S)
+            if not fm:
+                continue
+            kv = dict(re.findall(r"^(\w[\w-]*):\s*(.*?)\s*$", fm.group(1), re.M))
+            name = kv.get("name") or f.stem
+            alias = kv.get("model") or "inherit"
+            defs[name] = {"model": alias, "family": None if alias == "inherit" else model_family(alias),
+                          "path": str(f)}
+    return defs
+
+
+def _blank():
+    return {**{s: 0 for s in SHORT.values()}, "calls": 0, "cost": 0.0}
+
+
+def _add(bucket, m):
+    for f, s in SHORT.items():
+        bucket[s] += m[f]
+    bucket["calls"] += 1
+    bucket["cost"] += (m.get("cost") or {}).get("total", 0.0)
+
+
+def _finish(b):
+    prompt = b["input"] + b["cache_write"] + b["cache_read"]
+    b["total"] = prompt + b["output"]
+    b["cache_hit_pct"] = round(100 * b["cache_read"] / prompt, 1) if prompt else None
+    b["cost"] = round(b["cost"], 4)
+    return b
+
+
+def collect(view, params):
+    by_family = defaultdict(_blank)
+    split = {"main": _blank(), "subagent": _blank()}
+    by_agent = defaultdict(lambda: {**_blank(), "runs": set(), "families": defaultdict(int)})
+    runs = {}
+    hourly = defaultdict(lambda: defaultdict(int))
+    span = 0
+    msgs = list(view.messages())
+    if msgs:
+        span = max(m["ts"] for m in msgs) - min(m["ts"] for m in msgs)
+    bucket_s = 3600 if span <= 3 * 86400 else 86400
+
+    for m in msgs:
+        if m["family"] == "synthetic":
+            continue
+        _add(by_family[m["family"]], m)
+        _add(split["subagent" if m["is_subagent"] else "main"], m)
+        tok = sum(m[f] for f in USAGE_FIELDS)
+        hourly[int(m["ts"] // bucket_s * bucket_s)][m["family"]] += tok
+        if m["is_subagent"]:
+            a = by_agent[m["agent_type"] or "unknown"]
+            _add(a, m)
+            a["runs"].add(m["agent_id"])
+            a["families"][m["family"]] += 1
+            r = runs.setdefault(m["agent_id"], {
+                "agent_id": m["agent_id"], "agent_type": m["agent_type"], "session_id": m["session_id"],
+                "project": m["project"], "first_ts": m["ts"], "families": set(), "tokens": 0, "calls": 0, "cost": 0.0})
+            r["families"].add(m["family"])
+            r["tokens"] += tok
+            r["cost"] = round(r["cost"] + (m.get("cost") or {}).get("total", 0.0), 5)
+            r["calls"] += 1
+            r["first_ts"] = min(r["first_ts"], m["ts"])
+
+    defs = agent_definitions()
+    agents = []
+    for name in sorted(set(by_agent) | set(defs)):
+        a = by_agent.get(name) or {**_blank(), "runs": set(), "families": {}}
+        d = defs.get(name, {})
+        expected = d.get("family")
+        observed = sorted(a["families"])
+        if not a["calls"]:
+            status = "unused"
+        elif expected is None:
+            status = "inherit"
+        else:
+            status = "ok" if observed == [expected] else "mismatch"
+        agents.append({**_finish({k: v for k, v in a.items() if k not in ("runs", "families")}),
+                       "agent_type": name, "runs": len(a["runs"]), "observed_models": observed,
+                       "expected_model": d.get("model"), "defined": name in defs, "status": status})
+
+    sub_total = _finish(split["subagent"])["total"]
+    _finish(split["main"])
+    return {
+        "families": {k: _finish(v) for k, v in sorted(by_family.items())},
+        "split": split,
+        "offload_pct": round(100 * sub_total / (sub_total + split["main"]["total"]), 1)
+        if (sub_total or split["main"]["total"]) else None,
+        "agents": agents,
+        "recent_runs": sorted(({**r, "families": sorted(r["families"])} for r in runs.values()),
+                              key=lambda r: -r["first_ts"])[:50],
+        "timeline": {"bucket_s": bucket_s,
+                     "points": [{"t": t, **v} for t, v in sorted(hourly.items())]},
+    }

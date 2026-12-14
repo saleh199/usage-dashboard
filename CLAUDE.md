@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Local observability and cost dashboard over Claude Code transcripts (`~/.claude/projects/`). Python 3 stdlib only on
+the server and vanilla JS in the browser. **No third-party dependencies, on either side.**
+
+## Commands
+
+```bash
+python3 server.py                          # http://127.0.0.1:8765/  (--port, --host, --projects <dir>)
+python3 -m unittest discover -s tests -v   # full suite (synthetic fixtures, no real data needed)
+python3 -m unittest tests.test_cost.PricingTests.test_matches_claude_code_reported_cost   # single test
+python3 verify_routing.py --session <id>   # E2E check of hook + subagent routing against the RUNNING server
+```
+
+- Use `unittest`, not `pytest`. The user's PreToolUse hook (`~/.claude/hooks/route-noisy-bash.py`) blocks bare
+  `pytest`/`jest`/`go test`/`npm test`, and their global CLAUDE.md routes test runs to the `test-runner` subagent.
+- **Restart the server after any Python change** with `./launchd.sh restart`. The collector registry is built once
+  at import, and the server runs permanently as the LaunchAgent `com.usage-dashboard.server` (starts at login,
+  restarted if it dies; log in `~/Library/Logs/usage-dashboard.log`). Don't start a second copy with
+  `python3 server.py` while it is running, because port 8765 is taken. `./launchd.sh status|uninstall` manage it. `public/**` (served `no-store`) and `pricing.json` (reloaded on mtime
+  change) do not need a restart, but an open browser page caches each tab's JS until it is reloaded.
+- To check the UI without a browser extension, render each tab with headless Chrome (`#<module_id>` selects the tab):
+  `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1440,1600 --virtual-time-budget=8000 --screenshot=out.png "http://127.0.0.1:8765/#cost_savings"`
+
+## Architecture
+
+Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → collector → JSON → tab renderer**.
+
+- `collectors/transcript_index.py` is the only code that parses JSONL. `FileState` holds one transcript file (main
+  thread or one subagent run) and reads appended bytes incrementally (byte offset + head-bytes check for rewrites;
+  partial trailing lines are left for the next pass; malformed lines are counted in `bad_lines`, never raised).
+  `View` applies the shared filters (`range`, `project`, `model`, `session`) and exposes `messages()`,
+  `tool_calls()`, `hook_runs()`, `injections()`, `reported_costs()` and `thread_list()`. Collectors read through the
+  `View` only. A new raw field goes into `FileState._dispatch/_assistant/_user` plus a `View` method.
+- `View` iterates live index state lazily, so it must be consumed under `INDEX.lock`. `server.run_collector` does
+  this. Keep it that way, because `ThreadingHTTPServer` serves polls concurrently with `refresh()`.
+- `collectors/__init__.py` auto-discovers every module with `collect(view, params)` and an optional
+  `MODULE = {"id", "title", "order"}`. Modules starting with `_` (e.g. `_pricing.py`) and `transcript_index` are
+  skipped. A collector's id must match `public/tabs/<id>.js`. Without that file the UI falls back to
+  `UI.generic`. Output must be JSON-serializable; sets become lists through `json.dumps(default=list)`. Results are
+  cached per (module, query, index generation, 30 s window).
+- `public/index.html` is the shell: filters, tab nav, polling (`state.every`, 3 s default, 0 = never), and the `UI` kit (tables, tiles, `hbars` in
+  HTML, `stacked`/`lines` in SVG). SVG charts are drawn after insertion at the card's real pixel width
+  (`deferred`/`drawPending`), so text is never scaled. Keep that pattern rather than fixed viewBoxes. Colors are
+  CSS variables in a fixed entity→color order (`UI.FAMILY`, `--series-N`), with separate dark and light values.
+
+## Transcript facts the code depends on (verified on Claude Code 2.1.34x)
+
+- One API response is several `assistant` lines sharing `message.id`, each repeating `usage`. Merge by id, keeping
+  the **max** of each usage field (this includes `cache_creation.ephemeral_5m/1h_input_tokens` and web-search counts).
+- Subagents: `<session>/subagents/agent-<id>.jsonl` plus `agent-<id>.meta.json` (`agentType`). Other files under
+  `subagents/` (e.g. `model-calls/*.record`) are internal and skipped.
+- Hook block = error `tool_result` text `PreToolUse:<Tool> hook error: ["<cmd>"]: <stderr>`; the routed agent comes
+  from `` `name` subagent `` in stderr. Hook timing comes from `attachment.type == "hook_success"`. Injected context
+  comes from `hook_additional_context` (a list of text items, one per hook).
+- `cost-state` lines are Claude Code's own cumulative cost per process (`startTime`): take the max per process.
+  Long sessions reconcile ~13% above transcript-derived cost because of side calls with no assistant line
+  (compaction, away recaps, titles). That gap is expected, not a bug.
+- `api-request-route.credential == "login"` means a subscription, so cost figures are API-equivalent, not a bill.
+
+## Cost and estimates
+
+- `collectors/_pricing.py` prices one deduplicated call from `pricing.json`. It handles the 5m/1h TTL split
+  (`default_cache_write_ttl` if missing), the Haiku 5.5 >100K-prompt tier, fast mode, `inference_geo`, web search,
+  and longest-prefix model-id matching. `price(m, model=X)` and `price(m, cache=False)` are the counterfactuals
+  behind the savings figures. `tests/test_cost.py` pins the exact match with a real Claude Code `costUSD`. Keep
+  rates sourced from the pricing page, not memory.
+- Exact figures: cost, cache savings, routing savings. **Estimates** (label them as such in the UI): context
+  isolation and claude-mem injected-context cost, both via `FileState.later_calls()` (re-reads until the next
+  compaction); and tool-result tokens (`est_tokens`: text chars ÷ 4 + 1,600 per image, so base64 is never counted).
+- `collectors/claude_mem.py` reads `~/.claude-mem/claude-mem.db` **read-only** (`mode=ro`). It is the source of truth
+  for observer cost, because most observer calls never reach a transcript. Hooks are attributed to plugins by
+  parsing each installed plugin's `hooks/hooks.json` (`command` + `args` joined, exactly as transcripts record it).
+  Observer-session transcripts (`~/.claude-mem/observer-sessions`) are still counted in the other tabs.

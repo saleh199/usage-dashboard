@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Claude Code Observability & Token Dashboard — zero-dependency local server.
+
+    python3 server.py [--port 8765] [--host 127.0.0.1] [--projects ~/.claude/projects]
+
+Endpoints (all accept the shared filters ?range=1h|6h|24h|7d|30d|all &project= &model= &session=):
+    GET /api/modules        -> registered collectors [{id, title, order}]
+    GET /api/filters        -> available projects / models / sessions for the filter bar
+    GET /api/m/<id>         -> output of collector <id> (+ any module-specific params)
+    GET /api/all            -> every collector in one response (handy for scripts/tests)
+    GET /api/health         -> index stats (files, dedup counts, scan time, generation)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import sys
+import time
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from collectors import REGISTRY  # noqa: E402
+from collectors.transcript_index import TranscriptIndex  # noqa: E402
+
+PUBLIC = HERE / "public"
+RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": None}
+FILTER_KEYS = ("range", "project", "model", "session")
+
+INDEX: TranscriptIndex = None  # set in main()
+_cache: dict = {}
+
+
+def make_view(q: dict):
+    INDEX.refresh()
+    secs = RANGES.get(q.get("range") or "7d", RANGES["7d"])
+    since = time.time() - secs if secs else 0.0
+    return INDEX.view(since=since, project=q.get("project"), model=q.get("model"), session=q.get("session"))
+
+
+def run_collector(mid: str, q: dict):
+    INDEX.refresh()
+    key = (mid, tuple(sorted(q.items())), INDEX.generation, int(time.time() // 30))  # 30s cap for range drift
+    if key in _cache:
+        return _cache[key]
+    with INDEX.lock:  # refresh() mutates index state; collectors iterate it lazily
+        out = REGISTRY[mid]["collect"](make_view(q), q)
+    if len(_cache) > 256:
+        _cache.clear()
+    _cache[key] = out
+    return out
+
+
+def filters_payload(q):
+    with INDEX.lock:
+        view = make_view({"range": q.get("range") or "7d"})
+        projects, models, sessions = set(), set(), {}
+        for m in view.messages():
+            projects.add(m["project"])
+            if m["family"] != "synthetic":
+                models.add(m["family"])
+            s = sessions.setdefault(m["session_id"], {"id": m["session_id"], "project": m["project"], "last_ts": 0})
+            s["last_ts"] = max(s["last_ts"], m["ts"])
+        return {"ranges": list(RANGES), "projects": sorted(projects), "models": sorted(models),
+                "sessions": sorted(sessions.values(), key=lambda s: -s["last_ts"])[:50]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "cc-usage-dashboard/1.0"
+
+    def log_message(self, fmt, *args):  # quiet: polling every 3s would flood the terminal
+        if not self.path.startswith("/api/"):
+            super().log_message(fmt, *args)
+
+    def _json(self, obj, status=200):
+        body = json.dumps(obj, default=list).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = {k: v[-1] for k, v in parse_qs(u.query).items() if v[-1] != ""}
+        try:
+            if u.path == "/api/modules":
+                return self._json([{k: v for k, v in m.items() if k != "collect"} for m in REGISTRY.values()])
+            if u.path == "/api/filters":
+                return self._json(filters_payload(q))
+            if u.path == "/api/health":
+                INDEX.refresh()
+                return self._json({"files": len(INDEX.files), "generation": INDEX.generation,
+                                   "last_scan_ms": round(INDEX.last_scan_ms, 1), "root": str(INDEX.root),
+                                   **make_view(q).stats()})
+            if u.path == "/api/all":
+                return self._json({mid: run_collector(mid, q) for mid in REGISTRY})
+            if u.path.startswith("/api/m/"):
+                mid = u.path[len("/api/m/"):]
+                if mid not in REGISTRY:
+                    return self._json({"error": f"unknown module {mid}"}, 404)
+                return self._json(run_collector(mid, q))
+            return self._static(u.path)
+        except Exception as e:  # keep serving; surface the error to the UI
+            traceback.print_exc()
+            return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    def _static(self, path):
+        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        f = (PUBLIC / rel).resolve()
+        if PUBLIC not in f.parents or not f.is_file():
+            return self._json({"error": "not found"}, 404)
+        body = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main():
+    global INDEX
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--projects", default=None, help="transcript root (default ~/.claude/projects)")
+    a = ap.parse_args()
+    INDEX = TranscriptIndex(a.projects)
+    t0 = time.time()
+    INDEX.refresh(force=True)
+    print(f"Indexed {len(INDEX.files)} transcript files in {time.time() - t0:.2f}s from {INDEX.root}")
+    print(f"Collectors: {', '.join(REGISTRY)}")
+    print(f"Dashboard: http://{a.host}:{a.port}/")
+    ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

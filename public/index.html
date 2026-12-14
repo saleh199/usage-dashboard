@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Code Observability</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --surface-2: #222;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --neutral: #6b6b6b;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface-1: #ffffff; --surface-2: #f3f3f3;
+    --text-primary: #191919; --text-secondary: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+    --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --neutral: #9a9a9a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text-primary);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { position: sticky; top: 0; z-index: 5; background: var(--page); border-bottom: 1px solid var(--border);
+  padding: 10px 20px 0; }
+.top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+select, button { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 8px; font: inherit; }
+button { cursor: pointer; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; color: var(--text-secondary); }
+.seg button.on { background: var(--surface-2); color: var(--text-primary); }
+.status { margin-left: auto; color: var(--text-secondary); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }
+.dot.paused { background: var(--neutral); } .dot.err { background: var(--critical); }
+nav { display: flex; gap: 2px; margin-top: 10px; }
+nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+  color: var(--text-secondary); padding: 8px 12px; }
+nav button.on { color: var(--text-primary); border-bottom-color: var(--series-1); }
+main { padding: 16px 20px 40px; max-width: 1400px; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(12, 1fr); }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+  grid-column: span 12; min-width: 0; }
+.card.w6 { grid-column: span 6; } .card.w4 { grid-column: span 4; } .card.w8 { grid-column: span 8; }
+@media (max-width: 900px) { .card.w6, .card.w4, .card.w8 { grid-column: span 12; } }
+.card h2 { font-size: 13px; margin: 0 0 2px; font-weight: 600; }
+.card .sub { color: var(--text-secondary); font-size: 12px; margin: 0 0 10px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; grid-column: span 12; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+.tile .k { color: var(--text-secondary); font-size: 12px; }
+.tile .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .n { color: var(--text-secondary); font-size: 11px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+td.num, th.num { text-align: right; }
+td.wrap { white-space: normal; overflow-wrap: anywhere; max-width: 520px; }
+tr.click { cursor: pointer; } tr.click:hover td, tr.sel td { background: var(--surface-2); }
+.scroll { max-height: 360px; overflow: auto; }
+.badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.badge i { font-style: normal; width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--text-secondary); font-size: 12px; margin-bottom: 6px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+  margin-right: 5px; vertical-align: -1px; background: var(--c); }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+#tip { position: fixed; pointer-events: none; background: var(--surface-2); color: var(--text-primary);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; display: none;
+  z-index: 10; white-space: pre; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
+.empty { color: var(--text-secondary); padding: 12px 0; }
+.err { color: var(--critical); }
+.chart { width: 100%; overflow: hidden; }
+.hbars { display: grid; gap: 4px; }
+.hrow { display: grid; grid-template-columns: minmax(90px, 32%) 1fr; gap: 8px; align-items: center; font-size: 12px; }
+.hl { color: var(--text-secondary); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ht { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; min-width: 0; }
+.hw { min-width: 0; } .hb { display: block; height: 12px; border-radius: 0 3px 3px 0; }
+.hv { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Claude Code Observability</h1>
+    <div class="filters">
+      <div class="seg" id="range"></div>
+      <select id="project" aria-label="Project"><option value="">All projects</option></select>
+      <select id="model" aria-label="Model"><option value="">All models</option></select>
+      <select id="session" aria-label="Session"><option value="">All sessions</option></select>
+    </div>
+    <div class="status"><span class="dot" id="dot"></span><span id="stat">loading…</span>
+      <select id="every" aria-label="Update frequency" title="How often the page re-fetches data">
+        <option value="3000">Every 3 s</option><option value="10000">Every 10 s</option>
+        <option value="30000">Every 30 s</option><option value="60000">Every 1 min</option>
+        <option value="300000">Every 5 min</option><option value="0">Never</option></select>
+      <button id="now" title="Refresh now">Refresh</button></div>
+  </div>
+  <nav id="tabs"></nav>
+</header>
+<main id="view"></main>
+<div id="tip"></div>
+
+<script>
+/* ===== Core: tab registry, filters, polling. Tabs live in /tabs/<module id>.js ===== */
+const POLL_OPTIONS = [3000, 10000, 30000, 60000, 300000, 0];  // ms; 0 = never (manual Refresh only)
+const TABS = {};            // id -> {render(data, ui), params?() -> {}}
+window.registerTab = (id, def) => { TABS[id] = def; };
+const state = JSON.parse(localStorage.getItem('ccdash') || '{}');
+state.every = POLL_OPTIONS.includes(+state.every) ? +state.every : 3000;
+state.range ??= '7d'; state.project ??= ''; state.model ??= ''; state.session ??= '';
+let modules = [], paused = state.every === 0, inflight = false, pollTimer = null, filterTimer = null;
+const save = () => localStorage.setItem('ccdash', JSON.stringify(state));
+const qs = (extra = {}) => {
+  const p = new URLSearchParams();
+  for (const k of ['range', 'project', 'model', 'session']) if (state[k]) p.set(k, state[k]);
+  for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') p.set(k, v);
+  return p.toString();
+};
+const api = async (path, extra) => {
+  const r = await fetch(`${path}?${qs(extra)}`);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+};
+
+/* ===== UI kit shared with every tab ===== */
+const UI = window.UI = {};
+UI.el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v;
+    else if (k === 'html') e.innerHTML = v; else if (v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(k));
+  return e;
+};
+UI.fmt = n => n == null ? '–' : typeof n !== 'number' ? String(n)
+  : Math.abs(n) >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(2) + 'M'
+  : Math.abs(n) >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : n.toLocaleString();
+UI.usd = n => n == null ? '–' : Math.abs(n) >= 100 ? '$' + n.toFixed(0) : Math.abs(n) >= 1 ? '$' + n.toFixed(2)
+  : Math.abs(n) >= 0.01 ? '$' + n.toFixed(3) : n === 0 ? '$0' : '$' + n.toFixed(4);
+UI.pct = n => n == null ? '–' : n.toFixed(1) + '%';
+UI.time = ts => ts ? new Date(ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+UI.ago = ts => { if (!ts) return '–'; const s = Date.now() / 1000 - ts;
+  return s < 60 ? `${s | 0}s ago` : s < 3600 ? `${s / 60 | 0}m ago` : s < 86400 ? `${s / 3600 | 0}h ago` : `${s / 86400 | 0}d ago`; };
+UI.short = id => id ? id.slice(0, 8) : '–';
+// Fixed entity -> color mapping (never by rank). Model families take validated slots 1-3.
+UI.FAMILY = { opus: 'var(--series-1)', sonnet: 'var(--series-2)', haiku: 'var(--series-3)', fable: 'var(--series-7)', other: 'var(--neutral)',
+             claude_mem: 'var(--series-5)' };
+UI.TOKENS = [['input', 'Input', 'var(--series-1)'], ['cache_write', 'Cache write', 'var(--series-2)'],
+             ['cache_read', 'Cache read', 'var(--series-3)'], ['output', 'Output', 'var(--series-4)']];
+UI.STATUS = { ok: ['var(--good)', '✓ ok'], mismatch: ['var(--critical)', '✕ mismatch'], unused: ['var(--neutral)', '○ unused'],
+              inherit: ['var(--warning)', '◐ inherits'], yes: ['var(--good)', '✓ delegated'], no: ['var(--serious)', '! not delegated'] };
+UI.badge = s => { const [c, label] = UI.STATUS[s] || ['var(--neutral)', s];
+  return UI.el('span', { class: 'badge' }, UI.el('i', { style: `background:${c}` }), label); };
+UI.card = (title, sub, body, w = '') => UI.el('div', { class: `card ${w}` }, UI.el('h2', {}, title), sub ? UI.el('p', { class: 'sub' }, sub) : null, body);
+UI.tiles = items => UI.el('div', { class: 'tiles' }, items.map(([k, v, n]) =>
+  UI.el('div', { class: 'tile' }, UI.el('div', { class: 'k' }, k), UI.el('div', { class: 'v' }, v), n ? UI.el('div', { class: 'n' }, n) : null)));
+UI.legend = series => UI.el('div', { class: 'legend' }, series.map(([, label, c]) => UI.el('span', { style: `--c:${c}` }, label)));
+/** cols: [key, label, {num, fmt(v,row), wrap}] */
+UI.table = (rows, cols, { onRow, selected, empty = 'No data in this range.' } = {}) => {
+  if (!rows || !rows.length) return UI.el('div', { class: 'empty' }, empty);
+  return UI.el('div', { class: 'scroll' }, UI.el('table', {},
+    UI.el('thead', {}, UI.el('tr', {}, cols.map(([, l, o = {}]) => UI.el('th', { class: o.num ? 'num' : '' }, l)))),
+    UI.el('tbody', {}, rows.map(r => {
+      const tr = UI.el('tr', { class: (onRow ? 'click ' : '') + (selected && selected(r) ? 'sel' : '') },
+        cols.map(([k, , o = {}]) => { const v = o.fmt ? o.fmt(r[k], r) : (o.num ? UI.fmt(r[k]) : r[k] ?? '–');
+          return UI.el('td', { class: (o.num ? 'num ' : '') + (o.wrap ? 'wrap' : '') }, v); }));
+      if (onRow) tr.onclick = () => onRow(r);
+      return tr;
+    }))));
+};
+
+/* --- tooltip --- */
+const tip = document.getElementById('tip');
+document.addEventListener('mousemove', e => {
+  const t = e.target.closest && e.target.closest('[data-tip]');
+  if (!t) { tip.style.display = 'none'; return; }
+  tip.textContent = t.getAttribute('data-tip'); tip.style.display = 'block';
+  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+});
+
+/* --- SVG charts (thin marks, recessive grid, hover tooltips) ---
+   Charts are drawn after the card is in the DOM, at its real pixel width, so 11px text stays 11px. */
+const pending = [];
+const deferred = (draw) => { const box = UI.el('div', { class: 'chart' }); pending.push([box, draw]); return box; };
+function drawPending() { while (pending.length) { const [box, draw] = pending.shift();
+  if (box.isConnected) box.replaceChildren(draw(Math.max(240, box.clientWidth))); } }
+UI.fillTime = (points, step) => { if (!step || points.length < 2) return points;
+  const by = new Map(points.map(p => [p.t, p])), out = [];
+  for (let t = points[0].t; t <= points[points.length - 1].t; t += step) out.push(by.get(t) || { t });
+  return out.length > 2000 ? points : out; };
+const NS = 'http://www.w3.org/2000/svg';
+const S = (tag, a = {}) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+const niceMax = v => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p * 2) / 2 * p; };
+function axes(svg, W, H, m, max, fmtY = UI.fmt) {
+  for (let i = 0; i <= 4; i++) {
+    const y = m.t + (H - m.t - m.b) * (1 - i / 4);
+    svg.append(S('line', { x1: m.l, x2: W - m.r, y1: y, y2: y, stroke: i ? 'var(--grid)' : 'var(--axis)', 'stroke-width': 1 }));
+    const t = S('text', { x: m.l - 6, y: y + 4, 'text-anchor': 'end' }); t.textContent = fmtY(max * i / 4); svg.append(t);
+  }
+}
+/** Stacked columns. points: [{t, ...}], series: [[key,label,color]] */
+UI.stacked = (points, series, opts = {}) => {
+  if (!points.length) return UI.el('div', { class: 'empty' }, 'No data in this range.');
+  points = UI.fillTime(points, opts.step);
+  return deferred(W => stackedSvg(W, points, series, opts));
+};
+function stackedSvg(W, points, series, { height = 220, xfmt = UI.time, vfmt = UI.fmt } = {}) {
+  const H = height, m = { l: 56, r: 10, t: 8, b: 22 };
+  const svg = S('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img' });
+  const max = niceMax(Math.max(...points.map(p => series.reduce((s, [k]) => s + (p[k] || 0), 0))));
+  axes(svg, W, H, m, max, vfmt);
+  const bw = (W - m.l - m.r) / points.length, inner = Math.max(1, Math.min(bw - 2, 28));
+  const y = v => (H - m.t - m.b) * v / max;
+  points.forEach((p, i) => {
+    let base = H - m.b; const x = m.l + i * bw + (bw - inner) / 2;
+    const total = series.reduce((s, [k]) => s + (p[k] || 0), 0);
+    const tipText = `${xfmt(p.t)}\n` + series.filter(([k]) => p[k]).map(([k, l]) => `${l}: ${vfmt(p[k])}`).join('\n') + `\nTotal: ${vfmt(total)}`;
+    series.forEach(([k, , c], si) => {
+      const h = y(p[k] || 0); if (h <= 0) return;
+      const gap = base < H - m.b ? 2 : 0; // 2px surface gap between stacked segments
+      svg.append(S('rect', { x, y: base - h + gap, width: inner, height: Math.max(0, h - gap), fill: c, rx: 2, 'data-tip': tipText }));
+      base -= h;
+    });
+    // full-height invisible hit target
+    svg.append(S('rect', { x: m.l + i * bw, y: m.t, width: bw, height: H - m.t - m.b, fill: 'transparent', 'data-tip': tipText }));
+  });
+  const stride = Math.max(1, Math.ceil(points.length / Math.max(1, Math.floor((W - m.l - m.r) / 120))));
+  for (let i = 0; i < points.length; i += stride) {
+    const t = S('text', { x: m.l + i * bw + bw / 2, y: H - 6, 'text-anchor': 'middle' }); t.textContent = xfmt(points[i].t); svg.append(t);
+  }
+  return svg;
+}
+/** Horizontal bars, single series, in HTML so labels stay legible at any width. rows: [{label, value, tip}] */
+UI.hbars = (rows, { color = 'var(--series-1)', fmtV = UI.fmt } = {}) => {
+  if (!rows.length) return UI.el('div', { class: 'empty' }, 'No data in this range.');
+  const max = Math.max(...rows.map(r => r.value)) || 1;
+  return UI.el('div', { class: 'hbars' }, rows.map(r => UI.el('div', { class: 'hrow', 'data-tip': r.tip || `${r.label}: ${fmtV(r.value)}` },
+    UI.el('span', { class: 'hl', title: r.label }, r.label),
+    UI.el('span', { class: 'ht' }, UI.el('span', { class: 'hw' }, UI.el('span', { class: 'hb', style: `width:${Math.max(0.4, 100 * r.value / max)}%;background:${color}` })),
+      UI.el('span', { class: 'hv' }, fmtV(r.value))))));
+};
+/** Line chart with crosshair. points: [{i, ...}], series [[key,label,color]], marks: (p) -> color|null */
+UI.lines = (points, series, opts = {}) => {
+  if (!points.length) return UI.el('div', { class: 'empty' }, 'No calls in this thread.');
+  return deferred(W => linesSvg(W, points, series, opts));
+};
+function linesSvg(W, points, series, { height = 260, marks, tipFor } = {}) {
+  const H = height, m = { l: 56, r: 12, t: 8, b: 22 };
+  const svg = S('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img' });
+  const max = niceMax(Math.max(...points.flatMap(p => series.map(([k]) => p[k] || 0))));
+  axes(svg, W, H, m, max);
+  const X = i => m.l + (W - m.l - m.r) * (points.length < 2 ? .5 : i / (points.length - 1));
+  const Y = v => H - m.b - (H - m.t - m.b) * v / max;
+  series.forEach(([k, , c]) => svg.append(S('polyline', { fill: 'none', stroke: c, 'stroke-width': 2, 'stroke-linejoin': 'round',
+    points: points.map((p, i) => `${X(i)},${Y(p[k] || 0)}`).join(' ') })));
+  if (marks) points.forEach((p, i) => { const c = marks(p); if (c) svg.append(S('circle', { cx: X(i), cy: Y(p[series[0][0]]), r: 4.5, fill: c, stroke: 'var(--surface-1)', 'stroke-width': 2 })); });
+  const cross = S('line', { y1: m.t, y2: H - m.b, stroke: 'var(--axis)', 'stroke-width': 1, visibility: 'hidden' }); svg.append(cross);
+  const hit = S('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }); svg.append(hit);
+  hit.addEventListener('mousemove', e => {
+    const r = svg.getBoundingClientRect(), vx = (e.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(points.length - 1, Math.round((vx - m.l) / (W - m.l - m.r) * (points.length - 1))));
+    cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
+    hit.setAttribute('data-tip', tipFor ? tipFor(points[i]) : series.map(([k, l]) => `${l}: ${UI.fmt(points[i][k])}`).join('\n'));
+  });
+  hit.addEventListener('mouseleave', () => cross.setAttribute('visibility', 'hidden'));
+  const t1 = S('text', { x: m.l, y: H - 6 }); t1.textContent = 'call 1'; svg.append(t1);
+  const t2 = S('text', { x: W - m.r, y: H - 6, 'text-anchor': 'end' }); t2.textContent = `call ${points.length}`; svg.append(t2);
+  return svg;
+}
+/** Fallback for collectors without a tabs/<id>.js renderer. */
+UI.generic = (data) => {
+  const out = [], scalars = [];
+  for (const [k, v] of Object.entries(data || {})) {
+    if (v == null || typeof v !== 'object') scalars.push([k, typeof v === 'number' ? UI.fmt(v) : String(v)]);
+    else if (Array.isArray(v) && v.length && typeof v[0] === 'object')
+      out.push(UI.card(k, `${v.length} rows`, UI.table(v, Object.keys(v[0]).map(c => [c, c, { num: typeof v[0][c] === 'number' }]))));
+    else if (!Array.isArray(v) && Object.values(v).every(x => x == null || typeof x !== 'object'))
+      out.push(UI.card(k, null, UI.table(Object.entries(v).map(([a, b]) => ({ key: a, value: b })), [['key', 'key'], ['value', 'value', { num: true }]])));
+    else out.push(UI.card(k, null, UI.el('pre', {}, JSON.stringify(v, null, 2))));
+  }
+  return [scalars.length ? UI.tiles(scalars) : null, ...out];
+};
+
+/* ===== Shell ===== */
+const $ = id => document.getElementById(id);
+const view = $('view');
+function setActive(id) { state.tab = id; save(); if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id);
+  for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.id === id); refresh(true); }
+function rerender() { refresh(true); }
+UI.rerender = rerender;
+
+async function loadTab(id) {
+  if (TABS[id] !== undefined) return;
+  TABS[id] = null;
+  await new Promise(res => { const s = document.createElement('script'); s.src = `/tabs/${id}.js`;
+    s.onload = res; s.onerror = res; document.head.append(s); });
+}
+async function refresh(force) {
+  if ((paused && !force) || inflight || !state.tab) return;
+  inflight = true;
+  try {
+    await loadTab(state.tab);
+    const tab = TABS[state.tab];
+    const t0 = performance.now();
+    const [data, health] = await Promise.all([api(`/api/m/${state.tab}`, tab?.params?.() || {}), api('/api/health')]);
+    const scrollY = window.scrollY;
+    pending.length = 0;
+    view.replaceChildren(UI.el('div', { class: 'grid' }, tab ? tab.render(data, UI) : UI.generic(data)));
+    drawPending();
+    window.scrollTo(0, scrollY);
+    $('dot').className = 'dot' + (paused ? ' paused' : '');
+    $('stat').textContent = `${health.files} files · ${health.dedup_messages} calls (${health.raw_assistant_lines} raw lines) · ${Math.round(performance.now() - t0)}ms · ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    $('dot').className = 'dot err'; $('stat').textContent = 'error: ' + e.message;
+  } finally { inflight = false; }
+}
+async function loadFilters() {
+  const f = await api('/api/filters', { range: state.range });
+  const fill = (sel, items, label, toVal = x => x, toText = x => x) => {
+    const cur = state[sel.id]; sel.replaceChildren(UI.el('option', { value: '' }, label),
+      ...items.map(x => UI.el('option', { value: toVal(x) }, toText(x)))); sel.value = cur;
+    if (sel.value !== cur) { sel.value = ''; state[sel.id] = ''; } };
+  fill($('project'), f.projects, 'All projects');
+  fill($('model'), f.models, 'All models');
+  fill($('session'), f.sessions, 'All sessions', s => s.id, s => `${UI.short(s.id)} · ${s.project} · ${UI.ago(s.last_ts)}`);
+  $('range').replaceChildren(...f.ranges.map(r => { const b = UI.el('button', { class: r === state.range ? 'on' : '' }, r);
+    b.onclick = () => { state.range = r; save(); loadFilters().then(() => refresh(true)); }; return b; }));
+}
+for (const id of ['project', 'model', 'session']) $(id).onchange = e => { state[id] = e.target.value; save(); refresh(true); };
+function schedule() {
+  clearInterval(pollTimer); clearInterval(filterTimer);
+  paused = state.every === 0;
+  $('dot').className = 'dot' + (paused ? ' paused' : '');
+  if (paused) return;
+  pollTimer = setInterval(() => refresh(false), state.every);
+  filterTimer = setInterval(loadFilters, Math.max(30000, state.every));
+}
+$('every').value = String(state.every);
+$('every').onchange = e => { state.every = +e.target.value; save(); schedule(); if (!paused) refresh(true); };
+$('now').onclick = () => loadFilters().then(() => refresh(true));
+
+(async function init() {
+  modules = await (await fetch('/api/modules')).json();
+  $('tabs').replaceChildren(...modules.map(m => { const b = UI.el('button', { 'data-id': m.id }, m.title);
+    b.onclick = () => setActive(m.id); return b; }));
+  const fromHash = location.hash.slice(1);
+  if (modules.some(m => m.id === fromHash)) state.tab = fromHash;
+  if (!modules.some(m => m.id === state.tab)) state.tab = modules[0]?.id;
+  await loadFilters();
+  setActive(state.tab);
+  schedule();
+  addEventListener('hashchange', () => { const id = location.hash.slice(1); if (modules.some(m => m.id === id) && id !== state.tab) setActive(id); });
+})();
+</script>
+</body>
+</html>
