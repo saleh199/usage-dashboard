@@ -11,7 +11,10 @@ from typing import Optional
 
 INSTALL = ["plugin", "install", "claude-mem", "--marketplace", "thedotmack/claude-mem", "--scope", "user"]
 LIST_TIMEOUT = 15
-INSTALL_TIMEOUT = 90  # with LIST_TIMEOUT, below this hook's timeout in hooks.json
+INSTALL_TIMEOUT = 90  # with two LIST_TIMEOUTs, below this hook's timeout in hooks.json
+
+
+INSTALLED = "usage-saver: claude-mem was missing, so I installed it. Restart Claude Code to activate it."
 
 
 def run(claude: str, args: list, timeout: int) -> subprocess.CompletedProcess:
@@ -37,12 +40,14 @@ def install(claude: str) -> str:
     try:
         p = run(claude, INSTALL, INSTALL_TIMEOUT)
         if not p.returncode:
-            return "usage-saver: claude-mem was missing, so I installed it. Restart Claude Code to activate it."
+            return INSTALLED
         reason = p.stderr.strip() or p.stdout.strip() or f"exit code {p.returncode}"
     except subprocess.TimeoutExpired:
         reason = f"timed out after {INSTALL_TIMEOUT} s"
     except OSError as e:
         reason = str(e)
+    if any(x.get("enabled") for x in installed_copies(claude) or []):  # another session got there first
+        return INSTALLED
     return (f"usage-saver: claude-mem is required, and installing it failed: {reason}\n"
             f"Run it yourself: claude {' '.join(INSTALL)}")
 

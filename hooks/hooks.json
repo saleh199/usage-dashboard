@@ -33,14 +33,19 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/ensure_dashboard.py"
             ],
             "timeout": 15
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
           {
             "type": "command",
             "command": "python3",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/ensure_claude_mem.py"
             ],
-            "timeout": 120
+            "timeout": 150
           }
         ]
       }

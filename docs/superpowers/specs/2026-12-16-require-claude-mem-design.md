@@ -16,10 +16,10 @@ Everyone using `usage-saver` should have claude-mem. If it's missing, install it
 2. **SessionStart check (chosen):** installs and warns, and `usage-saver` keeps working.
 
 ## Design
-New `hooks/ensure_claude_mem.py`, a third SessionStart hook:
+New `hooks/ensure_claude_mem.py`, a SessionStart hook that runs on startup only (not `/clear`, resume or compaction):
 
 1. `claude plugin list --json`, and look for an id starting `claude-mem@`.
-2. If there is none: `claude plugin install claude-mem --marketplace thedotmack/claude-mem --scope user --json`.
+2. If there is none: `claude plugin install claude-mem --marketplace thedotmack/claude-mem --scope user`.
 3. Show the result to the user with `systemMessage`:
    - installed: "claude-mem was missing, so I installed it. Restart Claude Code to activate it."
    - failed: the reason, and the command to run by hand.

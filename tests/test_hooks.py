@@ -186,10 +186,29 @@ class EnsureClaudeMemTests(unittest.TestCase):
             self.assertEqual(self.check(listing), (None, []), listing)
         self.assertEqual(self.check(self.listing(), which=None), (None, []))
 
-    def test_the_hook_limit_covers_both_timeouts(self):
-        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["SessionStart"][0]["hooks"]
-        limit = next(h["timeout"] for h in hooks if h["args"][0].endswith("ensure_claude_mem.py"))
-        self.assertGreater(limit, ensure_claude_mem.LIST_TIMEOUT + ensure_claude_mem.INSTALL_TIMEOUT)
+    def group(self):
+        groups = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["SessionStart"]
+        return next((g, h) for g in groups for h in g["hooks"] if h["args"][0].endswith("ensure_claude_mem.py"))
+
+    def test_runs_at_startup_only(self):
+        self.assertEqual(self.group()[0].get("matcher"), "startup")
+
+    def test_the_hook_limit_covers_every_timeout(self):
+        limit = self.group()[1]["timeout"]
+        self.assertGreater(limit, 2 * ensure_claude_mem.LIST_TIMEOUT + ensure_claude_mem.INSTALL_TIMEOUT)
+
+    def test_a_failure_after_another_session_installed_it_is_not_reported(self):
+        listings = iter([self.listing(), self.listing(("claude-mem@thedotmack", True))])
+
+        def fake(cmd, **kwargs):
+            result = next(listings) if cmd[1:3] == ["plugin", "list"] else (1, "", "already exists")
+            return subprocess.CompletedProcess(cmd, *result)
+
+        with mock.patch.object(ensure_claude_mem.shutil, "which", return_value="/bin/claude"), \
+                mock.patch.object(ensure_claude_mem.subprocess, "run", fake):
+            message = ensure_claude_mem.check()
+        self.assertIn("Restart Claude Code", message)
+        self.assertNotIn("failed", message)
 
 
 if __name__ == "__main__":
