@@ -14,8 +14,9 @@ async function refreshPrices(UI) {
     if (!res.ok || r.error) throw new Error(r.error || res.statusText);
     const show = v => v === null || v === undefined ? 'none' : typeof v === 'number' ? '$' + v : JSON.stringify(v);
     const parts = r.changes.map(c => `${c.model} ${c.field} ${show(c.old)} → ${show(c.new)}`);
-    if (r.added.length) parts.push(`added ${r.added.join(', ')}`);
-    priceMsg = parts.length ? `${r.changes.length} changed: ${parts.join('; ')}` : 'Already up to date';
+    if (r.changes.length) parts[0] = `${r.changes.length} changed: ${parts[0]}`;
+    if (r.added.length) parts.push(`Added ${r.added.join(', ')}`);
+    priceMsg = parts.join('; ') || 'Already up to date';
     if (r.unlisted.length) priceMsg += `. Kept, no longer listed: ${r.unlisted.join(', ')}`;
   } catch (e) {
     priceMsg = 'Refresh failed: ' + e.message;
