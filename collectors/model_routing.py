@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .transcript_index import USAGE_FIELDS, model_family
+from ._status import stamp
 
 MODULE = {"id": "model_routing", "title": "Model Routing", "order": 10}
 
@@ -51,6 +52,17 @@ def _finish(b):
     b["cache_hit_pct"] = round(100 * b["cache_read"] / prompt, 1) if prompt else None
     b["cost"] = round(b["cost"], 4)
     return b
+
+
+def tones(data):
+    fams = data["families"].values()
+    prompt = sum(f["input"] + f["cache_write"] + f["cache_read"] for f in fams)
+    hit = 100 * sum(f["cache_read"] for f in fams) / prompt if prompt else None
+    mismatch = any(a["status"] == "mismatch" for a in data["agents"])
+    return {
+        "cache": None if hit is None else "good" if hit >= 80 else "watch" if hit >= 50 else "bad",
+        "mismatch": "bad" if mismatch else "good" if any(a["calls"] for a in data["agents"]) else None,
+    }
 
 
 def collect(view, params):
@@ -105,7 +117,7 @@ def collect(view, params):
 
     sub_total = _finish(split["subagent"])["total"]
     _finish(split["main"])
-    return {
+    data = {
         "families": {k: _finish(v) for k, v in sorted(by_family.items())},
         "split": split,
         "offload_pct": round(100 * sub_total / (sub_total + split["main"]["total"]), 1)
@@ -116,3 +128,4 @@ def collect(view, params):
         "timeline": {"bucket_s": bucket_s,
                      "points": [{"t": t, **v} for t, v in sorted(hourly.items())]},
     }
+    return stamp(data, tones(data))

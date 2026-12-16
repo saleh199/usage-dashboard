@@ -25,6 +25,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from ._pricing import price, rates_for, table
+from ._status import stamp
 
 MODULE = {"id": "claude_mem", "title": "claude-mem", "order": 40}
 
@@ -272,6 +273,16 @@ def injected_context(view):
     return inj_rows, inj_total, samples, by_session
 
 
+def tones(data):
+    health = data["health"]
+    s = data.get("summary") or {}
+    # observer health is global, so only show it when claude-mem did something in this range
+    active = s.get("hook_runs") or s.get("injections") or s.get("observer_cost")
+    if not data["installed"] or not active or not isinstance(health, dict):
+        return {"observer": None}
+    return {"observer": "bad" if health.get("consecutiveFailures") else "good"}
+
+
 def collect(view, params):
     db = _db_section(view, params)
 
@@ -309,7 +320,7 @@ def collect(view, params):
 
     observer_cost = (db.get("observer") or {}).get("cost") if db.get("available") else obs_tx["cost"]
     observer_cost = observer_cost or 0.0
-    return {
+    data = {
         "installed": db.get("available") or bool(hook_rows) or bool(obs_tx["sessions"]),
         "db": db,
         "health": health,
@@ -331,3 +342,4 @@ def collect(view, params):
         "observer_in_transcripts": {"sessions": len(obs_tx["sessions"]), "calls": obs_tx["calls"],
                                     "cost": _r(obs_tx["cost"])},
     }
+    return stamp(data, tones(data))

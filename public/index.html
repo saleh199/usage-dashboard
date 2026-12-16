@@ -47,6 +47,7 @@ nav { display: flex; gap: 2px; margin-top: 10px; }
 nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
   color: var(--text-secondary); padding: 8px 12px; }
 nav button.on { color: var(--text-primary); border-bottom-color: var(--series-1); }
+nav .mark { margin-left: 6px; color: var(--tone); font-size: 11px; font-weight: 700; }
 main { padding: 16px 20px 40px; max-width: 1400px; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(12, 1fr); }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
@@ -433,6 +434,19 @@ async function refresh(force) {
     $('dot').className = 'dot err'; $('stat').textContent = 'error: ' + e.message;
   } finally { inflight = false; }
 }
+const MARK = { good: 'healthy', watch: 'watch', bad: 'problem' };
+let statusSeq = 0;
+async function loadStatus() {
+  const seq = ++statusSeq;
+  let status;
+  try { status = await api('/api/tab_status'); } catch { status = {}; }  // no mark beats a stale one
+  if (seq !== statusSeq) return;  // the filters changed while this one was in flight
+  for (const b of $('tabs').children) {
+    b.querySelector('.mark')?.remove();
+    const tone = status[b.dataset.id];
+    if (MARK[tone]) b.append(UI.el('span', { class: 'mark t-' + tone, role: 'img', 'aria-label': MARK[tone], title: MARK[tone] }, UI.TONE[tone][0]));
+  }
+}
 async function loadFilters() {
   const f = await api('/api/filters', { range: state.range });
   const fill = (sel, items, label, toVal = x => x, toText = x => x) => {
@@ -443,9 +457,10 @@ async function loadFilters() {
   fill($('model'), f.models, 'All models');
   fill($('session'), f.sessions, 'All sessions', s => s.id, s => `${UI.short(s.id)} · ${s.project} · ${UI.ago(s.last_ts)}`);
   $('range').replaceChildren(...f.ranges.map(r => { const b = UI.el('button', { class: r === state.range ? 'on' : '' }, r);
-    b.onclick = () => { state.range = r; save(); loadFilters().then(() => refresh(true)); }; return b; }));
+    b.onclick = () => { state.range = r; save(); loadStatus(); loadFilters().then(() => refresh(true)); }; return b; }));
+  loadStatus();
 }
-for (const id of ['project', 'model', 'session']) $(id).onchange = e => { state[id] = e.target.value; save(); refresh(true); };
+for (const id of ['project', 'model', 'session']) $(id).onchange = e => { state[id] = e.target.value; save(); refresh(true); loadStatus(); };
 function schedule() {
   clearInterval(pollTimer); clearInterval(filterTimer);
   paused = state.every === 0;

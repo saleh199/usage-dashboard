@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .transcript_index import est_tokens
+from ._status import stamp
 
 MODULE = {"id": "tool_and_hooks", "title": "Tools & Hooks", "order": 20}
 
@@ -50,6 +51,15 @@ def _p(vals, q):
         return None
     s = sorted(vals)
     return s[min(len(s) - 1, int(q * len(s)))]
+
+
+def tones(data):
+    s = data["summary"]
+    pct = s["error_pct"]
+    return {
+        "errors": None if pct is None else "bad" if pct > 10 else "watch" if pct > 3 else "good",
+        "repeats": "bad" if s["loops"] else "watch" if s["repeat_waste"] else None,
+    }
 
 
 def collect(view, params):
@@ -128,7 +138,7 @@ def collect(view, params):
              "avg_chars": v["result_chars"] // v["calls"] if v["calls"] else 0}
             for k, v in tools.items()]
     total = sum(r["calls"] for r in rows)
-    return {
+    data = {
         "summary": {"tool_calls": total, "errors": sum(r["errors"] for r in rows),
                     "error_pct": _pct(sum(r["errors"] for r in rows), total),
                     "hook_blocks": len(blocks), "repeat_groups": len(repeats),
@@ -147,6 +157,7 @@ def collect(view, params):
         "failures": sorted(failures, key=lambda f: -f["ts"])[:100],
         "repeats": repeats[:50],
     }
+    return stamp(data, tones(data))
 
 
 def _repeats(calls, seqs):

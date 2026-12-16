@@ -7,14 +7,26 @@ every cost total in the other tabs too. The advice itself is encrypted in the tr
 """
 from __future__ import annotations
 
+import time
 from collections import defaultdict
 from statistics import median
+
+from ._status import stamp
 
 MODULE = {"id": "advisor", "title": "Advisor", "order": 25}
 
 
 def _r(x, n=4):
     return None if x is None else round(x, n)
+
+
+def tones(data):
+    s = data["summary"]
+    share = s["share_pct"]
+    return {
+        "share": None if not s["calls"] or share is None else "bad" if share >= 25 else "watch" if share >= 10 else "good",
+        "failed": "bad" if s["errors"] + s["stale_unanswered"] else None,
+    }
 
 
 def collect(view, params):
@@ -68,7 +80,7 @@ def collect(view, params):
     lats = [c["latency_s"] for c in calls if c["latency_s"] is not None]
     ins = [c["input_tokens"] + c["cache_creation_input_tokens"] + c["cache_read_input_tokens"] for c in calls]
     unpriced = sum(1 for c in calls if c["cost"] is None)
-    return {
+    data = {
         "summary": {
             "calls": len(calls), "cost": _r(cost), "cost_per_call": _r(cost / len(calls)) if calls else None,
             "share_pct": _r(100 * cost / total_cost, 1) if total_cost else None, "total_cost": _r(total_cost),
@@ -79,6 +91,8 @@ def collect(view, params):
             "cache_read_tokens": sum(c["cache_read_input_tokens"] for c in calls),
             "errors": sum(1 for c in calls if c["error"]), "unanswered": sum(1 for c in calls if not c["answered"]),
             "unpriced_calls": unpriced,
+            # a call still running has no result yet, so only an old one counts as failed
+            "stale_unanswered": sum(1 for c in calls if not c["answered"] and not c["error"] and time.time() - c["ts"] > 600),
         },
         "models": [{"model": k, "calls": v["calls"], "cost": _r(v["cost"])} for k, v in models.items()],
         "timeline": {"bucket_s": bucket_s, "points": [{"t": t, "cost": _r(v["cost"], 6), "calls": v["calls"]}
@@ -93,3 +107,4 @@ def collect(view, params):
                     "status": "error" if c["error"] else ("ok" if c["answered"] else "no result")}
                    for c in reversed(calls[-100:])],
     }
+    return stamp(data, tones(data))

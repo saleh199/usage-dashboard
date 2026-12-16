@@ -56,6 +56,17 @@ def run_collector(mid: str, q: dict):
     return out
 
 
+def tab_status(q):
+    out = {}
+    for mid in REGISTRY:
+        try:
+            out[mid] = run_collector(mid, q).get("status")
+        except Exception:  # one broken collector must not hide the other marks
+            traceback.print_exc()
+            out[mid] = None
+    return out
+
+
 def filters_payload(q):
     with INDEX.lock:
         view = make_view({"range": q.get("range") or "7d"})
@@ -101,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
                                    **make_view(q).stats()})
             if u.path == "/api/all":
                 return self._json({mid: run_collector(mid, q) for mid in REGISTRY})
+            if u.path == "/api/tab_status":
+                return self._json(tab_status(q))
             if u.path.startswith("/api/m/"):
                 mid = u.path[len("/api/m/"):]
                 if mid not in REGISTRY:

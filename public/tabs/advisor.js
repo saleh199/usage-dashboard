@@ -3,7 +3,7 @@ registerTab('advisor', {
   render(d, UI) {
     const s = d.summary, step = d.timeline.bucket_s, unit = step === 3600 ? 'hour' : 'day';
     const top = d.sessions.reduce((a, r) => (r.share_pct || 0) > (a?.share_pct || 0) ? r : a, null);
-    const tone = s.share_pct == null ? null : s.share_pct >= 25 ? 'bad' : s.share_pct >= 10 ? 'watch' : 'good';
+    const tone = d.tones.share;
     const series = [['cost', 'Advisor cost', 'var(--series-1)']];
     return [
       UI.hero({
@@ -21,7 +21,7 @@ registerTab('advisor', {
         ['Cost per call', UI.usd(s.cost_per_call), `${UI.fmt(s.median_input_tokens)} input tokens (median)`],
         ['Median latency', s.median_latency_s == null ? '–' : s.median_latency_s + ' s', s.max_latency_s == null ? 'call → result' : `slowest ${s.max_latency_s} s`],
         ['Share of cost', UI.pct(s.share_pct), `of ${UI.usd(s.total_cost)} in range`, tone, tone === 'good' ? 'small' : null],
-        s.errors || s.unanswered ? ['Failed calls', String(s.errors + s.unanswered), `${s.errors} error · ${s.unanswered} without result`, 'bad', 'failed'] : null,
+        s.errors || s.stale_unanswered ? ['Failed calls', String(s.errors + s.stale_unanswered), `${s.errors} error · ${s.stale_unanswered} without result`, d.tones.failed, 'failed'] : null,
         s.unpriced_calls ? ['Unpriced calls', String(s.unpriced_calls), 'advisor model missing from pricing.json', 'watch'] : null,
       ]),
       UI.card('Advisor cost over time', `Per ${unit} · API-equivalent, priced on the advisor's model`,

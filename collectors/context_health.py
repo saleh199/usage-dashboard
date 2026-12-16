@@ -13,6 +13,7 @@ Definitions (per deduplicated API call, in transcript order):
 from __future__ import annotations
 
 from .transcript_index import PROMPT_FIELDS, prompt_leg
+from ._status import stamp
 
 MODULE = {"id": "context_health", "title": "Context Health", "order": 30}
 
@@ -36,6 +37,14 @@ def _analyze(msgs, spike):
                       "tools": m["tools"], "bust": bust, "spike": sp})
         prev = ctx
     return curve, busts, spikes
+
+
+def tones(data):
+    t = data["totals"]
+    return {
+        "busts": None if not t["threads"] else "watch" if t["busts"] else "good",
+        "spikes": "watch" if t["spikes"] else None,
+    }
 
 
 def collect(view, params):
@@ -71,7 +80,7 @@ def collect(view, params):
     if sel not in curves:
         mains = [s for s in summary if s["agent_type"] == "main"]
         sel = (mains or summary or [{"thread": None}])[0]["thread"]
-    return {
+    data = {
         "spike_threshold": spike,
         "totals": {"threads": len(summary), "busts": sum(s["busts"] for s in summary),
                    "spikes": sum(s["spikes"] for s in summary)},
@@ -79,3 +88,4 @@ def collect(view, params):
         "selected": sel,
         "curve": curves.get(sel, []),
     }
+    return stamp(data, tones(data))

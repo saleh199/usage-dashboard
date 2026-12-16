@@ -37,6 +37,7 @@ from ._pricing import price, rates_for, table, unit_rates
 from .claude_mem import OBSERVER_PATH, injected_context, observer_calls
 from .transcript_index import prompt_leg
 from .transcript_index import est_tokens
+from ._status import stamp
 
 MODULE = {"id": "cost_savings", "title": "Cost & Savings", "order": 5}
 
@@ -201,6 +202,11 @@ def idle_gaps(threads, since, ok=lambda m: True):
             "buckets": buckets, "events": events[:50]}
 
 
+def tones(data):
+    pct = data["cache_waste"]["wasted_pct"] or 0
+    return {"waste": None if not data["summary"]["calls"] else "watch" if pct > 20 else "good"}
+
+
 def collect(view, params):
     threads = list(view.thread_list())
     main_fs = {ctx["session_id"]: fs for fs, ctx in threads if not ctx["is_subagent"]}
@@ -329,7 +335,7 @@ def collect(view, params):
     waste, waste_rows = cache_waste(threads, view.since, ok=view._ok_model)
     gaps = idle_gaps(threads, view.since, ok=view._ok_model)
     t = table()
-    return {
+    data = {
         "pricing": {"source": t.get("_source"), "fetched": t.get("_fetched"),
                     "billing": "subscription login: API-equivalent cost, not billed per token"
                     if creds and set(creds) == {"login"} else "API list price (your contract may differ)"},
@@ -381,3 +387,4 @@ def collect(view, params):
         "reconciliation_totals": {"reported_usd": _r(rec_tot["reported"]), "computed_usd": _r(rec_tot["computed"]),
                                   "not_in_transcript_usd": _r(rec_tot["reported"] - rec_tot["computed"])},
     }
+    return stamp(data, tones(data))

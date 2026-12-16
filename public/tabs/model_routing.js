@@ -10,7 +10,7 @@ registerTab('model_routing', {
     return [
       UI.hero({
         key: 'cachehit', label: 'Prompt tokens served from cache', value: hit, fmt: v => v == null ? '–' : v.toFixed(1) + '%',
-        tone: hit == null ? null : hit >= 80 ? 'good' : hit >= 50 ? 'watch' : 'bad', flag: hit >= 80 ? 'healthy' : null,
+        tone: d.tones.cache, flag: hit >= 80 ? 'healthy' : null,
         say: UI.say([UI.fmt(all.total)], ` tokens over ${UI.rangeText()} in `, [UI.fmt(all.calls)], ' calls. Subagents handled ',
           [UI.pct(d.offload_pct)], ' of the tokens', mism ? ['; ', [`${mism} agent${mism > 1 ? 's' : ''}`], ' ran on a model their definition doesn’t name.'] : '.'),
         side: UI.sbar(UI.TOKENS.map(([k, l, c]) => ({ label: l, value: fams.reduce((a, [, f]) => a + (f[k] || 0), 0), color: c })),
@@ -20,7 +20,7 @@ registerTab('model_routing', {
         ['Total tokens', UI.fmt(all.total), `${UI.fmt(all.calls)} API calls (deduped)`],
         ['Subagent offload', UI.pct(d.offload_pct), `${UI.fmt(d.split.subagent.total)} tokens in subagents`],
         ['Subagent runs', UI.fmt(d.recent_runs.length), `${used.length} of ${d.agents.length} agent types used`],
-        ['Routing mismatches', String(mism), 'model ≠ agent definition', mism ? 'bad' : 'good', mism ? 'mismatch' : 'all match'],
+        ['Routing mismatches', String(mism), 'model ≠ agent definition', d.tones.mismatch, mism ? 'mismatch' : 'all match'],
       ]),
       UI.card('Tokens over time by model', `Stacked per ${d.timeline.bucket_s === 3600 ? 'hour' : 'day'} · all four token types`,
         [UI.legend(famSeries), UI.stacked(d.timeline.points, famSeries, { step: d.timeline.bucket_s })], 'w8'),

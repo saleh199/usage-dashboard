@@ -2,7 +2,7 @@
 registerTab('tool_and_hooks', {
   render(d, UI) {
     const s = d.summary, topKind = d.error_kinds[0];
-    const tone = s.error_pct == null ? null : s.error_pct > 10 ? 'bad' : s.error_pct > 3 ? 'watch' : 'good';
+    const tone = d.tones.errors;
     return [
       UI.hero({
         key: 'toolerr', label: 'Tool calls that failed', value: s.error_pct, fmt: v => v == null ? '–' : v.toFixed(1) + '%', tone,
@@ -22,7 +22,7 @@ registerTab('tool_and_hooks', {
         ['Delegated after block', UI.pct(s.delegation_pct), 'named subagent spawned within 15 min',
           s.delegation_pct == null ? null : s.delegation_pct >= 80 ? 'good' : 'watch', s.delegation_pct >= 80 ? 'followed' : null],
         ['Repeated calls', UI.fmt(s.repeat_waste), `extra calls with the same input · ${UI.fmt(s.repeat_groups)} groups · ${UI.fmt(s.loops)} back-to-back loops`,
-          s.loops ? 'bad' : s.repeat_waste ? 'watch' : null, s.loops ? 'loop' : null],
+          d.tones.repeats, s.loops ? 'loop' : null],
       ]),
       UI.card('Errors by kind', 'Hover for the tools involved', UI.hbars(d.error_kinds.map(k => ({
         label: k.kind, value: k.errors, tip: `${k.kind}: ${k.errors}\n${k.tools}` })), { color: 'var(--critical)' }), 'w4'),

@@ -42,7 +42,7 @@ registerTab('cost_savings', {
           `(${UI.fmt(cm.observer_calls)} calls, ${cm.source}) + injected context ${usd(cm.injected_cost_est)} (est.)`],
         ['Wasted cache writes (est.)', usd(d.cache_waste.cost_est), `${UI.fmt(d.cache_waste.wasted_tokens)} tokens never read before expiry ` +
           `(${UI.pct(d.cache_waste.wasted_pct)} of writes) · ${usd(d.cache_waste.premium_est)} above plain input`,
-          (d.cache_waste.wasted_pct || 0) > 20 ? 'watch' : null],
+          d.tones.waste === 'watch' ? 'watch' : null],
       ]),
       UI.tiles(d.by_model.map(m => [
         UI.el('span', { class: 'badge' }, UI.el('i', { style: `background:${UI.FAMILY[familyOf(m.model)] || UI.FAMILY.other}` }), prettyModel(m.model)),
