@@ -1,10 +1,35 @@
+<div align="center">
+
 # Claude Code Observability & Token Dashboard
 
-A local dashboard that shows what your Claude Code sessions cost and where the tokens go. It reads the transcripts in
-`~/.claude/projects/` and needs only Python 3, with no other dependencies. Your data stays on your machine: the server
-binds to `127.0.0.1`.
+**See what your Claude Code sessions cost, where the tokens go, and what saves you money.**
 
-## Install as a plugin (macOS and Linux)
+[![CI](https://github.com/saleh199/usage-dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/saleh199/usage-dashboard/actions/workflows/ci.yml)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
+[Install](#-install-as-a-plugin-macos-and-linux) · [Screenshots](#-screenshots) · [Docs](#-docs)
+
+<img src="docs/images/cost-savings.png" alt="Cost & Savings tab: total cost, savings from caching and routing, cost by model" width="900">
+
+</div>
+
+The dashboard reads the transcripts in `~/.claude/projects/` and needs only Python 3. Your data stays on your machine:
+the server binds to `127.0.0.1`.
+
+## ✨ What you get
+
+| | |
+|---|---|
+| 💰 **Cost & savings** | What you spent, and what prompt caching and subagent routing saved |
+| 🧾 **Cost per prompt** | The most expensive prompts, with a drill-down into each session |
+| 🔀 **Model routing** | Tokens by model, and main thread vs. subagents |
+| 🛠️ **Tools & hooks** | Failed calls, hook blocks and latency, repeated calls |
+| 🧠 **Context health** | Context growth per thread, cache busts and uncached spikes |
+| 🎓 **Advisor & claude-mem** | What each of them costs you |
+
+## 📦 Install as a plugin (macOS and Linux)
 
 You need `python3` 3.9 or later on `PATH`.
 
@@ -26,14 +51,30 @@ The `usage-saver` plugin adds:
 If you already have your own copies of these agents, the routing hook or the rules in `~/.claude`, remove them,
 or everything runs twice.
 
-## Run without the plugin
+## 🚀 Run without the plugin
 
 ```
 python3 server.py                 # http://127.0.0.1:8765/
 python3 server.py --port 9000 --projects /path/to/projects
 ```
 
-## Docs
+## 📸 Screenshots
+
+All screenshots show made-up demo data.
+
+### Sessions: what each prompt cost
+
+<img src="docs/images/sessions.png" alt="Sessions tab: average cost per prompt and the most expensive prompts" width="900">
+
+### Model routing: who did the work
+
+<img src="docs/images/model-routing.png" alt="Model Routing tab: cache hit rate, tokens over time by model, main vs subagent" width="900">
+
+### Tools & hooks: what failed, and what got delegated
+
+<img src="docs/images/tools-hooks.png" alt="Tools and Hooks tab: failed tool calls, hook interceptions and recent failures" width="900">
+
+## 📚 Docs
 
 - [Plugin details, team setup and updates](docs/team-setup.md)
 - [Dashboard reference](docs/dashboard.md): tabs, filters, configuration

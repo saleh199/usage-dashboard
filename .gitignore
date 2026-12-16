@@ -2,5 +2,6 @@ __pycache__/
 *.py[cod]
 .DS_Store
 *.png
+!docs/images/*.png
 *.log
 graphify-out/
