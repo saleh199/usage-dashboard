@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code Observability & Token Dashboard — zero-dependency local server.
 
-    python3 server.py [--port 8765] [--host 127.0.0.1] [--projects ~/.claude/projects]
+    python3 server.py [--port 8765, or $USAGE_SAVER_PORT] [--host 127.0.0.1] [--projects ~/.claude/projects]
 
 Endpoints (all accept the shared filters ?range=1h|6h|24h|7d|30d|all &project= &model= &session=):
     GET /api/modules        -> registered collectors [{id, title, order}]
@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import sys
 import time
 import traceback
@@ -29,6 +30,8 @@ from collectors import REGISTRY  # noqa: E402
 from collectors.transcript_index import TranscriptIndex  # noqa: E402
 
 PUBLIC = HERE / "public"
+# Read once at start: after a plugin update this must still name the code that is running.
+VERSION = json.loads((HERE / ".claude-plugin" / "plugin.json").read_text())["version"]
 RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": None}
 FILTER_KEYS = ("range", "project", "model", "session")
 
@@ -109,6 +112,7 @@ class Handler(BaseHTTPRequestHandler):
                 INDEX.refresh()
                 return self._json({"files": len(INDEX.files), "generation": INDEX.generation,
                                    "last_scan_ms": round(INDEX.last_scan_ms, 1), "root": str(INDEX.root),
+                                   "pid": os.getpid(), "app_dir": str(HERE), "version": VERSION,
                                    **make_view(q).stats()})
             if u.path == "/api/all":
                 return self._json({mid: run_collector(mid, q) for mid in REGISTRY})
@@ -142,7 +146,7 @@ def main():
     global INDEX
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("USAGE_SAVER_PORT") or 8765))
     ap.add_argument("--projects", default=None, help="transcript root (default ~/.claude/projects)")
     a = ap.parse_args()
     INDEX = TranscriptIndex(a.projects)

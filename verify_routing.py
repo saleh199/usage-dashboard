@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """End-to-end verification of the subagent routing setup, using the running dashboard API.
 
-    python3 verify_routing.py [--session <id>] [--url http://127.0.0.1:8765] [--hook ~/.claude/hooks/route-noisy-bash.py]
+    python3 verify_routing.py [--session <id>] [--url http://127.0.0.1:8765] [--hook hooks/route_noisy_bash.py]
 
 Checks:
-  1. route-noisy-bash.py blocks noisy commands (exit 2, names the right subagent) and lets quiet ones through.
-  2. Every agent defined in ~/.claude/agents has >= 1 run in the session, linked to the parent session.
+  1. route_noisy_bash.py blocks noisy commands (exit 2, names the right subagent) and lets quiet ones through.
+  2. Every agent defined by the plugin or in ~/.claude/agents has >= 1 run in the session, linked to the parent session.
   3. Every run used the model its definition asks for (frontmatter `model:`).
   4. Hook interceptions were recorded in the transcript and attributed to the right subagent.
   5. Streaming dedup is active (raw assistant lines > deduplicated API calls).
@@ -18,13 +18,13 @@ import urllib.request
 from pathlib import Path
 
 HOOK_CASES = [  # (command, expected exit, expected routed agent or None)
-    ("pytest tests/", 2, "test-runner"),
-    ("npx vitest run", 2, "test-runner"),
-    ("cd app && npm test", 2, "test-runner"),
-    ("go test ./...", 2, "test-runner"),
-    ("docker logs api-1", 2, "log-triager"),
-    ("kubectl -n prod logs pod/web-0", 2, "log-triager"),
-    ("gh run view 123 --log", 2, "log-triager"),
+    ("pytest tests/", 2, "usage-saver:test-runner"),
+    ("npx vitest run", 2, "usage-saver:test-runner"),
+    ("cd app && npm test", 2, "usage-saver:test-runner"),
+    ("go test ./...", 2, "usage-saver:test-runner"),
+    ("docker logs api-1", 2, "usage-saver:log-triager"),
+    ("kubectl -n prod logs pod/web-0", 2, "usage-saver:log-triager"),
+    ("gh run view 123 --log", 2, "usage-saver:log-triager"),
     ("pytest -q", 0, None),
     ("npx vitest run --reporter=dot", 0, None),
     ("ls -la", 0, None),
@@ -49,7 +49,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8765")
     ap.add_argument("--session", help="session id to verify (default: most recent)")
-    ap.add_argument("--hook", default=str(Path.home() / ".claude/hooks/route-noisy-bash.py"))
+    ap.add_argument("--hook", default=str(Path(__file__).resolve().parent / "hooks/route_noisy_bash.py"))
     a = ap.parse_args()
 
     print("1. Hook unit cases:", a.hook)
@@ -79,7 +79,7 @@ def main():
 
     print("4. Hook interceptions recorded in transcript:")
     targets = {r["routed_to"]: r for r in th["interceptions_by_target"]}
-    for agent in ("test-runner", "log-triager"):
+    for agent in ("usage-saver:test-runner", "usage-saver:log-triager"):
         n = targets.get(agent, {}).get("blocks", 0)
         check(f"blocks routed to {agent}: {n}", n >= 1)
     for b in th["interceptions"]:

@@ -1,0 +1,8 @@
+{
+  "name": "usage-saver",
+  "version": "0.1.0",
+  "description": "Route noisy work to cheap subagents and see what it saves on a local dashboard.",
+  "author": {
+    "name": "Saleh Saeed"
+  }
+}

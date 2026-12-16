@@ -49,7 +49,7 @@ USAGE_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input
 PROMPT_FIELDS = USAGE_FIELDS[:3]
 EXTRA_USAGE = ("cache_write_5m", "cache_write_1h", "web_search_requests")  # also deduped by max
 HOOK_BLOCK_RE = re.compile(r"^(?:Error: )?(?P<event>\w+):(?P<tool>\w+) hook error: \[(?P<hook>.*?)\]: (?P<msg>(?:Blocked|[A-Z]).*)", re.S)
-ROUTED_TO_RE = re.compile(r"`([a-z0-9-]+)` subagent")
+ROUTED_TO_RE = re.compile(r"`([a-z0-9:_-]+)` subagent")
 
 
 def parse_ts(s: str | None) -> float:

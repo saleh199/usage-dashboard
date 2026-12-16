@@ -12,6 +12,41 @@ python3 verify_routing.py [--session <id>] # end-to-end check of hook + subagent
 
 Data stays on your machine: the server binds to `127.0.0.1` and only reads files.
 
+## Install as a plugin (macOS and Linux)
+
+This repo is also the `usage-saver` Claude Code plugin. It needs `python3` 3.9 or later on `PATH`. It adds:
+
+- four subagents, `usage-saver:code-explorer`, `log-triager`, `test-runner` (Haiku) and `diff-reviewer` (Sonnet)
+- a PreToolUse hook that sends log reading and test runs to those agents
+- the routing rules, added to each session by a SessionStart hook
+- this dashboard, started at session start on port 8765 (`USAGE_SAVER_PORT` changes it) if nothing is listening
+
+```
+claude plugin marketplace add <git URL or path of this repo>
+claude plugin install usage-saver@usage-tools
+```
+
+To set it up for a team project, commit this to the project's `.claude/settings.json`. A plugin cannot set the
+models itself. The advisor is optional and depends on your plan.
+
+```json
+{
+  "extraKnownMarketplaces": {"usage-tools": {"source": {"source": "git", "url": "<git URL of this repo>"}}},
+  "enabledPlugins": {"usage-saver@usage-tools": true},
+  "model": "sonnet",
+  "advisorModel": "opus"
+}
+```
+
+Each teammate still runs `claude plugin install usage-saver@usage-tools --scope project` once per clone.
+Updates are manual: `claude plugin marketplace update usage-tools`, then `claude plugin update usage-saver@usage-tools`.
+Bump `version` in `.claude-plugin/plugin.json` for every release, or teammates keep the old copy. After an update,
+the next session start replaces the running dashboard. Its log is `dashboard.log` in the plugin's data directory
+under `~/.claude/plugins/data/`.
+
+If you already have your own copies of these agents, the routing hook or the rules in `~/.claude`, remove them,
+or everything runs twice.
+
 ## Tabs
 
 | Tab | Collector | What it shows |
@@ -19,7 +54,7 @@ Data stays on your machine: the server binds to `127.0.0.1` and only reads files
 | Cost & Savings | `collectors/cost_savings.py` | API-equivalent cost per call, savings from prompt caching, subagent routing and context isolation (estimate), claude-mem's share of cost, cost over time, cache hit rate and cache token counts, wasted cache writes (estimate), reconciliation with Claude Code's own `costUSD` |
 | Sessions | `collectors/sessions.py` | Cost per prompt (each turn's main-thread calls plus the subagents it spawned), the most expensive prompts, a session list, and a drill-down for the selected session: cost per prompt, its prompts, subagent runs, and a timeline of prompts, subagent launches, compactions and tool errors |
 | Model Routing | `collectors/model_routing.py` | Tokens by model family over time, cache hit %, main vs subagent split, the model each run's agent definition asked for at launch vs the model it actually used, recent subagent runs linked to their parent session |
-| Tools & Hooks | `collectors/tool_and_hooks.py` | Tool call frequency and error rate, result bloat (chars ÷ 4 ≈ tokens returned into context), PreToolUse interceptions (e.g. `route-noisy-bash.py`) and whether the named subagent was spawned within 15 min, hook latency (avg/p95/max), tool failures by kind (non-zero exit, permission denied, timeout, hook block, tool input error, not found), and repeated identical calls (same tool and same input, key order ignored, ≥3 times in one thread; a "loop" when they come back to back) |
+| Tools & Hooks | `collectors/tool_and_hooks.py` | Tool call frequency and error rate, result bloat (chars ÷ 4 ≈ tokens returned into context), PreToolUse interceptions (e.g. `route_noisy_bash.py`) and whether the named subagent was spawned within 15 min, hook latency (avg/p95/max), tool failures by kind (non-zero exit, permission denied, timeout, hook block, tool input error, not found), and repeated identical calls (same tool and same input, key order ignored, ≥3 times in one thread; a "loop" when they come back to back) |
 | Context Health | `collectors/context_health.py` | Per-call context growth for any thread (main session or one subagent run), cache busts, and uncached spikes over `?spike=` (default 10k) |
 | claude-mem | `collectors/claude_mem.py` | What the claude-mem plugin costs and does. Its own Haiku calls are priced from `~/.claude-mem/claude-mem.db` (`observer_model_calls`, opened read-only). The tab also shows the context it injects into your sessions (tokens, plus estimated cost including re-reads), its hooks (blocking vs async, with latency), its observations, summaries and captured prompts and tool uses, and observer health |
 
@@ -157,6 +192,7 @@ hook latency budgets (`hook_runs()`), burn-rate alerts, and tool error-rate tren
 |---|---|---|
 | `--projects` / `CLAUDE_PROJECTS_DIR` | `~/.claude/projects` | transcript root |
 | `--host`, `--port` | `127.0.0.1`, `8765` | bind address |
+| `USAGE_SAVER_PORT` | `8765` | dashboard port, for the server and the plugin's auto-start |
 | `CLAUDE_AGENT_DIRS` | — | extra agent-definition dirs (`:`-separated), e.g. a repo's `.claude/agents` |
 | `?spike=` | `10000` | uncached-token spike threshold (Context Health) |
 | `CLAUDE_MEM_DB` / `CLAUDE_MEM_HOME` | `~/.claude-mem/claude-mem.db` | claude-mem database and data dir |

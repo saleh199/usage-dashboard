@@ -5,6 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Local observability and cost dashboard over Claude Code transcripts (`~/.claude/projects/`). Python 3 stdlib only on
 the server and vanilla JS in the browser. **No third-party dependencies, on either side.**
 
+The repo is also the `usage-saver` plugin: `.claude-plugin/` (manifest and `usage-tools` marketplace), `agents/`,
+`hooks/` (routing, session rules, dashboard auto-start). Bump `version` in `plugin.json` for every release. Plugin
+agents appear as `usage-saver:<name>` in transcripts and hook input.
+
 ## Commands
 
 ```bash
@@ -14,12 +18,13 @@ python3 -m unittest tests.test_cost.PricingTests.test_matches_claude_code_report
 python3 verify_routing.py --session <id>   # E2E check of hook + subagent routing against the RUNNING server
 ```
 
-- Use `unittest`, not `pytest`. The user's PreToolUse hook (`~/.claude/hooks/route-noisy-bash.py`) blocks bare
-  `pytest`/`jest`/`go test`/`npm test`, and their global CLAUDE.md routes test runs to the `test-runner` subagent.
-- **Restart the server after any Python change** with `./launchd.sh restart`. The collector registry is built once
-  at import, and the server runs permanently as the LaunchAgent `com.usage-dashboard.server` (starts at login,
-  restarted if it dies; log in `~/Library/Logs/usage-dashboard.log`). Don't start a second copy with
-  `python3 server.py` while it is running, because port 8765 is taken. `./launchd.sh status|uninstall` manage it. `public/**` (served `no-store`) and `pricing.json` (reloaded on mtime
+- Use `unittest`, not `pytest`. The plugin's PreToolUse hook (`hooks/route_noisy_bash.py`) blocks bare
+  `pytest`/`jest`/`go test`/`npm test`, and its session rules route test runs to `usage-saver:test-runner`.
+- **Restart the server after any Python change.** The collector registry is built once at import. The plugin's
+  SessionStart hook starts an installed copy from the plugin cache, not from this checkout, and leaves any server
+  it didn't start from an older version alone. To develop, stop whatever holds port 8765 and run
+  `python3 server.py` here, or use `--port`. `./launchd.sh` (macOS only, optional) keeps a checkout running
+  permanently instead. `public/**` (served `no-store`) and `pricing.json` (reloaded on mtime
   change) do not need a restart, but an open browser page caches each tab's JS until it is reloaded.
 - To check the UI without a browser extension, render each tab with headless Chrome (`#<module_id>` selects the tab):
   `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1440,1600 --virtual-time-budget=8000 --screenshot=out.png "http://127.0.0.1:8765/#cost_savings"`

@@ -1,0 +1,14 @@
+{
+  "name": "usage-tools",
+  "description": "Plugins that keep Claude Code usage down.",
+  "owner": {
+    "name": "Saleh Saeed"
+  },
+  "plugins": [
+    {
+      "name": "usage-saver",
+      "source": "./",
+      "description": "Cheap-subagent routing plus a local usage dashboard."
+    }
+  ]
+}

@@ -157,6 +157,20 @@ class IndexTests(unittest.TestCase):
         b = [c for c in self.ix.view().tool_calls() if c["id"] == "tu_5"][0]["result"]["hook_block"]
         self.assertEqual((b["hook"], b["routed_to"]), ("/h/hook.py --x [a]", "log-triager"))
 
+    def test_hook_block_routed_to_a_plugin_agent(self):
+        with open(self.proj / f"{SID}.jsonl", "a") as f:
+            for d in (assistant("m9", 50, "claude-opus-5-5",
+                                [{"type": "tool_use", "id": "tu_9", "name": "Bash", "input": {"command": "pytest"}}],
+                                usage(1, 0, 0, 1)),
+                      {"type": "user", "timestamp": ts(51), "sessionId": SID, "message": {"role": "user", "content": [
+                          {"type": "tool_result", "tool_use_id": "tu_9", "is_error": True,
+                           "content": 'PreToolUse:Bash hook error: ["python3"]: Blocked. Delegate to the '
+                                      '`usage-saver:test-runner` subagent instead.'}]}}):
+                f.write(json.dumps(d) + "\n")
+        self.ix.refresh(force=True)
+        b = [c for c in self.ix.view().tool_calls() if c["id"] == "tu_9"][0]["result"]["hook_block"]
+        self.assertEqual(b["routed_to"], "usage-saver:test-runner")
+
     def test_subagent_uses_parent_project_after_cd(self):
         # Session launched in /tmp/proj; a later subagent starts in /tmp/proj/sub (the session cd'd).
         sub = self.proj / SID / "subagents" / "agent-cd1.jsonl"

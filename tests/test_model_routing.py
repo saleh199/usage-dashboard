@@ -44,5 +44,28 @@ class LaunchModelTests(unittest.TestCase):
         self.assertEqual(self.status("sonnet", {}, "claude-haiku-5-5"), "mismatch")
 
 
+class PluginDefinitionTests(unittest.TestCase):
+    def test_bundled_agents_are_keyed_by_their_plugin_name(self):
+        defs = model_routing.agent_definitions()
+        self.assertEqual(defs["usage-saver:test-runner"]["family"], "haiku")
+        self.assertEqual(defs["usage-saver:diff-reviewer"]["family"], "sonnet")
+
+    def test_runs_under_a_bare_name_are_judged_against_the_bundled_definition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "-p" / SID / "subagents" / "agent-a1.jsonl"
+            sub.parent.mkdir(parents=True)
+            sub.write_text(json.dumps({
+                "type": "assistant", "sessionId": SID, "agentId": "a1", "timestamp": "2026-01-01T00:00:00Z",
+                "message": {"id": "m1", "model": "claude-sonnet-5-5", "content": [],
+                            "usage": {"input_tokens": 1, "output_tokens": 1}}}) + "\n")
+            sub.with_name("agent-a1.meta.json").write_text(json.dumps({"agentType": "test-runner"}))
+            ix = TranscriptIndex(Path(tmp), min_refresh_interval=0)
+            ix.refresh(force=True)
+            defs = {"usage-saver:test-runner": {"model": "haiku", "family": "haiku", "path": ""}}
+            with mock.patch.object(model_routing, "agent_definitions", return_value=defs):
+                out = REGISTRY["model_routing"]["collect"](ix.view(), {})
+        self.assertEqual({a["agent_type"]: a["status"] for a in out["agents"]}["test-runner"], "mismatch")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@ subagent ran on the model its definition asked for (~/.claude/agents/*.md frontm
 recorded at launch in the run's meta.json, so editing a definition doesn't flag earlier runs."""
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections import defaultdict
@@ -11,6 +12,8 @@ from pathlib import Path
 from .transcript_index import USAGE_FIELDS, model_family
 from ._status import stamp
 
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent  # the dashboard ships inside the plugin
+
 MODULE = {"id": "model_routing", "title": "Model Routing", "order": 10}
 
 SHORT = {"input_tokens": "input", "cache_creation_input_tokens": "cache_write",
@@ -18,11 +21,12 @@ SHORT = {"input_tokens": "input", "cache_creation_input_tokens": "cache_write",
 
 
 def agent_definitions() -> dict:
-    """name -> {"model": alias, "family": ..., "path": ...} from user + extra agent dirs."""
+    """name -> {"model": alias, "family": ..., "path": ...} from user, extra and this plugin's agent dirs."""
     dirs = [Path.home() / ".claude" / "agents"]
     dirs += [Path(p) for p in os.environ.get("CLAUDE_AGENT_DIRS", "").split(os.pathsep) if p]
+    plugin = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())["name"]
     defs = {}
-    for d in dirs:
+    for d, prefix in [(d, "") for d in dirs] + [(PLUGIN_ROOT / "agents", plugin + ":")]:
         for f in sorted(d.glob("*.md")) if d.is_dir() else []:
             text = f.read_text(errors="replace")
             fm = re.match(r"^---\n(.*?)\n---", text, re.S)
@@ -31,7 +35,7 @@ def agent_definitions() -> dict:
             kv = dict(re.findall(r"^(\w[\w-]*):\s*(.*?)\s*$", fm.group(1), re.M))
             name = kv.get("name") or f.stem
             alias = kv.get("model") or "inherit"
-            defs[name] = {"model": alias, "family": None if alias == "inherit" else model_family(alias),
+            defs[prefix + name] = {"model": alias, "family": None if alias == "inherit" else model_family(alias),
                           "path": str(f)}
     return defs
 
@@ -101,10 +105,12 @@ def collect(view, params):
             r["first_ts"] = min(r["first_ts"], m["ts"])
 
     defs = agent_definitions()
+    bundled = {n.split(":", 1)[1]: d for n, d in defs.items() if ":" in n}
     agents = []
     for name in sorted(set(by_agent) | set(defs)):
         a = by_agent.get(name) or {**_blank(), "runs": set(), "families": {}}
-        d = defs.get(name, {})
+        # Runs from before the plugin carry bare names; judge those against the bundled definition.
+        d = defs.get(name) or bundled.get(name, {})
         expected = d.get("family")
         observed = sorted(a["families"])
         if not a["calls"]:
