@@ -1,9 +1,12 @@
 """Routing status is judged against the model asked for when the run launched, not today's definition."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
 
 from collectors import REGISTRY, model_routing
 from collectors.transcript_index import TranscriptIndex

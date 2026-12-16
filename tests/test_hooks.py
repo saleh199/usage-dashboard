@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 

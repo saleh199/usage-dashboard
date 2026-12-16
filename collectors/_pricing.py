@@ -8,22 +8,55 @@ price(msg, cache=False)   -> what the call would have cost with no prompt cachin
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 
 PRICING_FILE = Path(__file__).resolve().parent.parent / "pricing.json"
 _lock = threading.Lock()
-_state = {"mtime": None, "data": None}
+_state = {"key": None, "data": None, "file": PRICING_FILE}
+
+
+def override_path() -> Path:
+    """Where a refresh saves prices: outside the plugin cache, so a plugin update keeps it."""
+    return Path(os.environ.get("USAGE_SAVER_PRICING")
+                or Path.home() / ".claude" / "usage-saver" / "pricing.json")
+
+
+def _mtime(path: Path):
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _load() -> None:
+    """The saved file wins when its _fetched date is at least the bundled one's; a broken one is ignored."""
+    saved = override_path()
+    key = (str(saved), _mtime(saved), _mtime(PRICING_FILE))
+    if _state["key"] == key:
+        return
+    data, file = json.loads(PRICING_FILE.read_text()), PRICING_FILE
+    try:
+        own = json.loads(saved.read_text())
+        if isinstance(own["models"], dict) and own["_fetched"] >= data.get("_fetched", ""):
+            data, file = own, saved
+    except (OSError, ValueError, LookupError, TypeError):
+        pass
+    _state.update(key=key, data=data, file=file)
 
 
 def table() -> dict:
-    """pricing.json contents; reloaded whenever the file's mtime changes."""
+    """The price table in use; reloaded whenever either file changes."""
     with _lock:
-        mtime = PRICING_FILE.stat().st_mtime
-        if _state["mtime"] != mtime:
-            _state["data"] = json.loads(PRICING_FILE.read_text())
-            _state["mtime"] = mtime
+        _load()
         return _state["data"]
+
+
+def active_file() -> Path:
+    with _lock:
+        _load()
+        return _state["file"]
 
 
 def rates_for(model: str | None):

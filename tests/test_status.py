@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from collectors import REGISTRY, advisor, claude_mem, tool_and_hooks  # noqa: E402
