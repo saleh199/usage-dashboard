@@ -16,7 +16,9 @@ collectors/
   __init__.py                auto-discovers every module with collect(view, params) -> REGISTRY
   _price_refresh.py          pricing page -> saved rates (helper, not a collector)
   _pricing.py                price(call[, model=, cache=]) from pricing.json (helper, not a collector)
-  cost_savings.py, model_routing.py, tool_and_hooks.py, context_health.py, claude_mem.py   (tab order 5/10/20/30/40)
+  _status.py                 tab health marks: worst tone per collector (helper, not a collector)
+  cost_savings.py, sessions.py, model_routing.py, tool_and_hooks.py, advisor.py, context_health.py, claude_mem.py
+                             (tab order 5/7/10/20/25/30/40)
 pricing.json                 per-model rates, reloaded on change
 public/
   index.html                 shell: filters, tabs, polling (3 s default, selectable, or never), UI kit (tables, tiles, SVG charts, tooltips)
