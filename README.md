@@ -82,4 +82,6 @@ All screenshots show made-up demo data.
 - [Plugin details, team setup and updates](docs/team-setup.md)
 - [Dashboard reference](docs/dashboard.md): tabs, filters, configuration
 - [Cost & savings](docs/cost.md): how each figure is calculated, and which are estimates
+- [Privacy](docs/privacy.md): what is read, written and sent
+- [Changelog](CHANGELOG.md)
 - [Development](docs/development.md): tests, architecture, adding a tab, transcript format
