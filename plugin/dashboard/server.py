@@ -32,7 +32,7 @@ from collectors.transcript_index import TranscriptIndex  # noqa: E402
 
 PUBLIC = HERE / "public"
 # Read once at start: after a plugin update this must still name the code that is running.
-VERSION = json.loads((HERE / ".claude-plugin" / "plugin.json").read_text())["version"]
+VERSION = json.loads((HERE.parent / ".claude-plugin" / "plugin.json").read_text())["version"]
 RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "all": None}
 FILTER_KEYS = ("range", "project", "model", "session")
 

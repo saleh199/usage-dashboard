@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end verification of the subagent routing setup, using the running dashboard API.
 
-    python3 verify_routing.py [--session <id>] [--url http://127.0.0.1:8765] [--hook hooks/route_noisy_bash.py]
+    python3 plugin/dashboard/verify_routing.py [--session <id>] [--url http://127.0.0.1:8765] [--hook plugin/hooks/route_noisy_bash.py]
 
 Checks:
   1. route_noisy_bash.py blocks noisy commands (exit 2, names the right subagent) and lets quiet ones through.
@@ -49,7 +49,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8765")
     ap.add_argument("--session", help="session id to verify (default: most recent)")
-    ap.add_argument("--hook", default=str(Path(__file__).resolve().parent / "hooks/route_noisy_bash.py"))
+    ap.add_argument("--hook", default=str(Path(__file__).resolve().parent.parent / "hooks/route_noisy_bash.py"))
     a = ap.parse_args()
 
     print("1. Hook unit cases:", a.hook)

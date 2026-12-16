@@ -7,7 +7,7 @@ from unittest import mock
 
 os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugin" / "dashboard"))
 
 from collectors import REGISTRY, advisor, claude_mem, tool_and_hooks  # noqa: E402
 from collectors._status import stamp  # noqa: E402

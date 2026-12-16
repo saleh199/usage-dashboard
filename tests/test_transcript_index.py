@@ -12,7 +12,7 @@ from pathlib import Path
 
 os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin" / "dashboard"))
 
 from collectors import REGISTRY  # noqa: E402
 from collectors.transcript_index import TranscriptIndex  # noqa: E402

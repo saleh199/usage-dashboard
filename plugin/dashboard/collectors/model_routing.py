@@ -12,7 +12,7 @@ from pathlib import Path
 from .transcript_index import USAGE_FIELDS, model_family
 from ._status import stamp
 
-PLUGIN_ROOT = Path(__file__).resolve().parent.parent  # the dashboard ships inside the plugin
+PLUGIN_ROOT = Path(__file__).resolve().parents[2]  # the dashboard ships inside the plugin
 
 MODULE = {"id": "model_routing", "title": "Model Routing", "order": 10}
 

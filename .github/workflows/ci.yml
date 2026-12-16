@@ -41,20 +41,21 @@ jobs:
       - uses: actions/checkout@v7
       - name: JavaScript syntax
         run: |
-          for f in public/tabs/*.js; do node --check "$f"; done
-          python3 -c 'import re; print(";\n".join(re.findall(r"<script>(.*?)</script>", open("public/index.html").read(), re.S)))' > "$RUNNER_TEMP/index.js"
+          for f in plugin/dashboard/public/tabs/*.js; do node --check "$f"; done
+          python3 -c 'import re; print(";\n".join(re.findall(r"<script>(.*?)</script>", open("plugin/dashboard/public/index.html").read(), re.S)))' > "$RUNNER_TEMP/index.js"
           test -s "$RUNNER_TEMP/index.js"
           node --check "$RUNNER_TEMP/index.js"
       - name: Shell syntax
-        run: bash -n launchd.sh
+        run: bash -n plugin/dashboard/launchd.sh
       - name: JSON files and plugin version
         run: |
           python3 - <<'EOF'
           import json, re
-          for path in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks/hooks.json", "pricing.json"):
+          for path in ("plugin/.claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "plugin/hooks/hooks.json",
+                       "plugin/dashboard/pricing.json"):
               with open(path) as f:
                   json.load(f)
-          with open(".claude-plugin/plugin.json") as f:
+          with open("plugin/.claude-plugin/plugin.json") as f:
               version = json.load(f)["version"]
           assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"plugin.json version is not x.y.z: {version!r}"
           EOF

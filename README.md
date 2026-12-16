@@ -54,9 +54,12 @@ or everything runs twice.
 ## 🚀 Run without the plugin
 
 ```
-python3 server.py                 # http://127.0.0.1:8765/
-python3 server.py --port 9000 --projects /path/to/projects
+python3 plugin/dashboard/server.py                 # http://127.0.0.1:8765/
+python3 plugin/dashboard/server.py --port 9000 --projects /path/to/projects
 ```
+
+On macOS, `plugin/dashboard/launchd.sh install` keeps a checkout's server running. If you installed it before 0.5.0,
+run it again after pulling: the server has moved.
 
 ## 📸 Screenshots
 

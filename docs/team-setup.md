@@ -32,6 +32,6 @@ Each teammate still runs `claude plugin install usage-saver@usage-tools --scope 
 ## Updates
 
 Updates are manual: `claude plugin marketplace update usage-tools`, then `claude plugin update usage-saver@usage-tools`.
-Bump `version` in `.claude-plugin/plugin.json` for every release, or teammates keep the old copy. After an update,
+Bump `version` in `plugin/.claude-plugin/plugin.json` for every release, or teammates keep the old copy. After an update,
 the next session start replaces the running dashboard. Its log is `dashboard.log` in the plugin's data directory
 under `~/.claude/plugins/data/`.

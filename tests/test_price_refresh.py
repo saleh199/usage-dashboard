@@ -12,7 +12,7 @@ from unittest import mock
 
 os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin" / "dashboard"))
 
 import server  # noqa: E402
 from collectors import _price_refresh as pr, _pricing  # noqa: E402

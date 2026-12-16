@@ -2,10 +2,13 @@
 
 ```
 python3 -m unittest discover -s tests -v   # unit tests (synthetic fixtures)
-python3 verify_routing.py [--session <id>] # end-to-end check of hook + subagent routing
+python3 plugin/dashboard/verify_routing.py [--session <id>] # end-to-end check of hook + subagent routing
 ```
 
 ## Architecture
+
+The plugin is `plugin/` (manifest, `agents/`, `hooks/`, `dashboard/`); tests and docs stay at the root. The tree below
+is `plugin/dashboard/`, apart from `tests/`.
 
 ```
 server.py                    HTTP + shared filters -> View -> collector -> JSON

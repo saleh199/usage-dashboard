@@ -5,6 +5,8 @@ appended bytes of changed files.
 
 ## Tabs
 
+Collector paths are relative to `plugin/dashboard/`.
+
 | Tab | Collector | What it shows |
 |---|---|---|
 | Cost & Savings | `collectors/cost_savings.py` | API-equivalent cost per call, savings from prompt caching, subagent routing and context isolation (estimate), claude-mem's share of cost, cost over time, cache hit rate and cache token counts, wasted cache writes (estimate), reconciliation with Claude Code's own `costUSD` |

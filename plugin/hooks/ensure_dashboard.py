@@ -48,12 +48,16 @@ def version_tuple(v) -> tuple:
 def outdated(running: dict, root: Path = ROOT) -> bool:
     """True only for an older install of this plugin: a sibling version directory with a lower version."""
     app = running.get("app_dir")
-    if not app or Path(app).parent != root.parent:
+    if not app:
+        return False
+    # 0.4.1 and older serve from the install directory itself, later versions from its dashboard/ folder.
+    install = Path(app).parent if Path(app).name == "dashboard" else Path(app)
+    if install.parent != root.parent:
         return False
     mine = json.loads((root / ".claude-plugin" / "plugin.json").read_text())["version"]
     theirs = str(running.get("version"))
     # Installed copies live in directories named after their version; side-by-side git checkouts do not.
-    if root.name != mine or Path(app).name != theirs:
+    if root.name != mine or install.name != theirs:
         return False
     return version_tuple(theirs) < version_tuple(mine)
 
@@ -67,7 +71,8 @@ def runs_server(pid, app) -> bool:
 
 
 def start(p: int, log) -> None:
-    subprocess.Popen([sys.executable, "-u", str(ROOT / "server.py"), "--port", str(p)], cwd=str(ROOT),
+    app = ROOT / "dashboard"
+    subprocess.Popen([sys.executable, "-u", str(app / "server.py"), "--port", str(p)], cwd=str(app),
                      stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 

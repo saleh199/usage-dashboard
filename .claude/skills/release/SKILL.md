@@ -17,7 +17,7 @@ Stop and report at the first step that fails.
 2. **Run the tests** with the `usage-saver:test-runner` agent: `python3 -m unittest discover -s tests -v`.
    All must pass.
 3. **Review** uncommitted and unpushed changes with the `usage-saver:diff-reviewer` agent.
-4. **Bump `version`** in `.claude-plugin/plugin.json`. It is the only place the version is stored;
+4. **Bump `version`** in `plugin/.claude-plugin/plugin.json`. It is the only place the version is stored;
    `marketplace.json` has none. Without a bump, installed copies do not update.
 5. **Commit** the release files by name. Message: what changed, then `release x.y.z`
    (for example `Put install requirements first; release 0.4.0`). No `Co-Authored-By` or other Claude trailer.

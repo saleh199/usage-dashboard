@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "usage-saver",
-      "source": "./",
+      "source": "./plugin",
       "description": "Cheap-subagent routing plus a local usage dashboard."
     }
   ]

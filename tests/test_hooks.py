@@ -11,7 +11,7 @@ from unittest import mock
 
 os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent / "plugin"
 sys.path.insert(0, str(ROOT / "hooks"))
 
 import ensure_claude_mem  # noqa: E402
@@ -188,6 +188,29 @@ class EnsureDashboardTests(unittest.TestCase):
         self.assertFalse(ensure_dashboard.outdated({**running, "version": "0.3.0"}, new))
         self.assertFalse(ensure_dashboard.outdated({**running, "app_dir": str(new)}, new))
         self.assertFalse(ensure_dashboard.outdated({**running, "app_dir": str(self.cache / "worktree")}, new))
+
+    def test_replaces_a_flat_server_from_a_released_version(self):
+        new = self.install("0.5.0")
+        running = {"pid": 4242, "app_dir": str(self.cache / "0.2.0"), "version": "0.2.0"}
+        self.assertTrue(ensure_dashboard.outdated(running, new))
+
+    def test_replaces_an_older_nested_server_but_not_a_newer_one(self):
+        old, new = self.install("0.5.0"), self.install("0.5.1")
+        running = {"pid": 4242, "app_dir": str(old / "dashboard"), "version": "0.5.0"}
+        self.assertTrue(ensure_dashboard.outdated(running, new))
+        self.assertFalse(ensure_dashboard.outdated(running, self.install("0.4.1")))
+        self.assertFalse(ensure_dashboard.outdated(running, old))
+
+    def test_leaves_a_checkouts_nested_server_alone(self):
+        new = self.install("0.5.0")
+        running = {"pid": 4242, "app_dir": str(self.cache / "plugin" / "dashboard"), "version": "0.1.0"}
+        self.assertFalse(ensure_dashboard.outdated(running, new))
+
+    def test_start_runs_a_server_that_exists(self):
+        with mock.patch.object(ensure_dashboard.subprocess, "Popen") as popen:
+            ensure_dashboard.start(8799, None)
+        self.assertTrue(Path(popen.call_args[0][0][2]).is_file())
+        self.assertTrue(Path(popen.call_args[1]["cwd"]).is_dir())
 
 
 class EnsureClaudeMemTests(unittest.TestCase):

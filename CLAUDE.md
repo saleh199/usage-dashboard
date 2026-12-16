@@ -5,17 +5,20 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Local observability and cost dashboard over Claude Code transcripts (`~/.claude/projects/`). Python 3 stdlib only on
 the server and vanilla JS in the browser. **No third-party dependencies, on either side.**
 
-The repo is also the `usage-saver` plugin: `.claude-plugin/` (manifest and `usage-tools` marketplace), `agents/`,
-`hooks/` (routing, session rules, dashboard auto-start, claude-mem install check). Bump `version` in `plugin.json` for every release. Plugin
-agents appear as `usage-saver:<name>` in transcripts and hook input.
+The repo is also the `usage-tools` marketplace (`.claude-plugin/`) for the `usage-saver` plugin in `plugin/`: its
+manifest, `agents/`, `hooks/` (routing, session rules, dashboard auto-start, claude-mem install check) and
+`dashboard/` (server, collectors, UI). An installed plugin is a copy of `plugin/` only. Bump `version` in
+`plugin/.claude-plugin/plugin.json` for every release. Plugin agents appear as `usage-saver:<name>` in transcripts
+and hook input. Tests and docs stay at the root. Below, `collectors/`, `public/`, `server.py` and `pricing.json` are
+relative to `plugin/dashboard/`, and `hooks/` to `plugin/`.
 
 ## Commands
 
 ```bash
-python3 server.py                          # http://127.0.0.1:8765/  (--port, --host, --projects <dir>)
+python3 plugin/dashboard/server.py         # http://127.0.0.1:8765/  (--port, --host, --projects <dir>)
 python3 -m unittest discover -s tests -v   # full suite (synthetic fixtures, no real data needed)
 python3 -m unittest tests.test_cost.PricingTests.test_matches_claude_code_reported_cost   # single test
-python3 verify_routing.py --session <id>   # E2E check of hook + subagent routing against the RUNNING server
+python3 plugin/dashboard/verify_routing.py --session <id>   # E2E check of hook + subagent routing against the RUNNING server
 ```
 
 - Use `unittest`, not `pytest`. The plugin's PreToolUse hook (`hooks/route_noisy_bash.py`) blocks bare
@@ -23,7 +26,7 @@ python3 verify_routing.py --session <id>   # E2E check of hook + subagent routin
 - **Restart the server after any Python change.** The collector registry is built once at import. The plugin's
   SessionStart hook starts an installed copy from the plugin cache, not from this checkout, and leaves any server
   it didn't start from an older version alone. To develop, stop whatever holds port 8765 and run
-  `python3 server.py` here, or use `--port`. `./launchd.sh` (macOS only, optional) keeps a checkout running
+  `python3 plugin/dashboard/server.py` here, or use `--port`. `plugin/dashboard/launchd.sh` (macOS only, optional) keeps a checkout running
   permanently instead. `public/**` (served `no-store`) and `pricing.json` (reloaded on mtime
   change) do not need a restart, but an open browser page caches each tab's JS until it is reloaded.
 - To check the UI without a browser extension, render each tab with headless Chrome (`#<module_id>` selects the tab):
