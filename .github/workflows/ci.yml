@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # 3.9 is the minimum the README promises; 3.x is the newest release.
+        python: ["3.9", "3.x"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      # Nothing to install: the project uses the standard library only.
+      - run: python3 -m unittest discover -s tests -v
+
+  lint:
+    name: Syntax and manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: JavaScript syntax
+        run: |
+          for f in public/tabs/*.js; do node --check "$f"; done
+          python3 -c 'import re; print(";\n".join(re.findall(r"<script>(.*?)</script>", open("public/index.html").read(), re.S)))' > "$RUNNER_TEMP/index.js"
+          test -s "$RUNNER_TEMP/index.js"
+          node --check "$RUNNER_TEMP/index.js"
+      - name: Shell syntax
+        run: bash -n launchd.sh
+      - name: JSON files and plugin version
+        run: |
+          python3 - <<'EOF'
+          import json, re
+          for path in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json", "hooks/hooks.json", "pricing.json"):
+              with open(path) as f:
+                  json.load(f)
+          with open(".claude-plugin/plugin.json") as f:
+              version = json.load(f)["version"]
+          assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"plugin.json version is not x.y.z: {version!r}"
+          EOF
