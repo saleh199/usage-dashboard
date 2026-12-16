@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,6 +96,26 @@ class CostCollectorTests(unittest.TestCase):
         r = self.out["reconciliation"][0]
         self.assertEqual(r["reported_usd"], 0.2)
         self.assertAlmostEqual(r["computed_usd"], (330_000 * 0.2 + 3_000 * 20) / 1e6, places=4)
+
+    def test_cache_token_counts_and_hit_rate(self):
+        # main: 330k read; subagent: 1k plain input. No claude-mem rows.
+        with mock.patch("collectors.cost_savings.observer_calls", return_value=[]):
+            out = REGISTRY["cost_savings"]["collect"](self.ix.view(), {})
+        c = out["cache_tokens"]
+        self.assertEqual((c["read"], c["write_5m"], c["write_1h"], c["input"]), (330_000, 0, 0, 1_000))
+        self.assertEqual(c["hit_rate_pct"], 99.7)
+        models = {m["model"]: m for m in out["by_model"]}
+        self.assertEqual(models["claude-opus-5-5"]["cache_read_tokens"], 330_000)
+        self.assertEqual(models["claude-opus-5-5"]["hit_rate_pct"], 100.0)
+        self.assertEqual(models["claude-haiku-5-5"]["hit_rate_pct"], 0.0)
+
+    def test_cache_tokens_split_writes_and_include_observer_rows(self):
+        u = call("claude-opus-5-5", 100, 1_000, 2_000, 0, cw1h=600)  # 400 unsplit -> default 5m
+        row = {"ts": 1, "model": u["model"], "family": "opus", "usage": u, "cost": price(u),
+               "nocache": price(u, cache=False)["total"], "calls": 3, "content_session_id": None}
+        with mock.patch("collectors.cost_savings.observer_calls", return_value=[row]):
+            c = REGISTRY["cost_savings"]["collect"](self.ix.view(), {})["cache_tokens"]
+        self.assertEqual((c["read"], c["write_5m"], c["write_1h"], c["input"]), (332_000, 400, 600, 1_100))
 
     def test_cache_savings_positive(self):
         self.assertGreater(self.out["summary"]["cache_savings"], 0)

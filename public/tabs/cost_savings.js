@@ -44,6 +44,13 @@ registerTab('cost_savings', {
           `(${UI.pct(d.cache_waste.wasted_pct)} of writes) · ${usd(d.cache_waste.premium_est)} above plain input`,
           d.tones.waste === 'watch' ? 'watch' : null],
       ]),
+      UI.tiles([
+        ['Cache hit rate', UI.pct(d.cache_tokens.hit_rate_pct), 'share of prompt tokens read from the cache'],
+        ['Cache read', UI.fmt(d.cache_tokens.read), 'tokens'],
+        ['Cache written · 5m', UI.fmt(d.cache_tokens.write_5m), 'tokens'],
+        ['Cache written · 1h', UI.fmt(d.cache_tokens.write_1h), 'tokens'],
+        ['Uncached input', UI.fmt(d.cache_tokens.input), 'tokens sent at the plain input rate'],
+      ]),
       UI.tiles(d.by_model.map(m => [
         UI.el('span', { class: 'badge' }, UI.el('i', { style: `background:${UI.FAMILY[familyOf(m.model)] || UI.FAMILY.other}` }), prettyModel(m.model)),
         usd(m.total),
@@ -66,6 +73,10 @@ registerTab('cost_savings', {
         ['cache_read', 'Cache read', { num: true, fmt: usd }], ['output', 'Output', { num: true, fmt: usd }],
         ['web_search', 'Web search', { num: true, fmt: usd }], ['total', 'Total', { num: true, fmt: usd }],
         ['nocache', 'If uncached', { num: true, fmt: usd }], ['cache_savings', 'Cache saved', { num: true, fmt: usd }]])),
+      UI.card('Cache tokens by model', 'Hit rate = cache read ÷ (uncached input + cache writes + cache read)', UI.table(d.by_model, [
+        ['model', 'Model', { fmt: prettyModel }], ['input_tokens', 'Uncached input', { num: true }],
+        ['write_5m_tokens', 'Written 5m', { num: true }], ['write_1h_tokens', 'Written 1h', { num: true }],
+        ['cache_read_tokens', 'Cache read', { num: true }], ['hit_rate_pct', 'Hit rate', { num: true, fmt: UI.pct }]])),
       UI.card('Savings by subagent', 'Routing = cost on the session’s main model − actual. Isolation = estimate (see README)', UI.table(d.by_agent, [
         ['agent_type', 'Agent'], ['models', 'Model', { fmt: v => v.join(', ') }], ['runs', 'Runs', { num: true }],
         ['calls', 'Calls', { num: true }], ['cost', 'Actual', { num: true, fmt: usd }],

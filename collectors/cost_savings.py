@@ -56,6 +56,15 @@ def _main_model(fs):
 TTL_S = {"5m": 300, "1h": 3600}
 
 
+CACHE_TOKENS = ("input_tokens", "write_5m_tokens", "write_1h_tokens", "cache_read_tokens")
+
+
+def _hit_rate(t):
+    """Share of prompt tokens (input + cache writes + cache reads) served from the cache, in percent."""
+    prompt = sum(t[k] for k in CACHE_TOKENS)
+    return _r(100 * t["cache_read_tokens"] / prompt, 1) if prompt else None
+
+
 def cache_waste(threads, since, now=None, ok=lambda m: True):
     """Unread cache writes per thread (see module docstring). Returns (totals, rows)."""
     now = time.time() if now is None else now
@@ -215,7 +224,7 @@ def collect(view, params):
     totals = {"cost": 0.0, "nocache": 0.0, "routing_savings": 0.0, "calls": 0, "unpriced_calls": 0,
               "main_cost": 0.0, "subagent_cost": 0.0}
     unpriced = Counter()
-    by_model = defaultdict(lambda: {"calls": 0, **{p: 0.0 for p in PARTS}, "total": 0.0, "nocache": 0.0})
+    by_model = defaultdict(lambda: {"calls": 0, **{p: 0.0 for p in PARTS}, **{k: 0 for k in CACHE_TOKENS}, "total": 0.0, "nocache": 0.0})
     by_agent = defaultdict(lambda: {"runs": set(), "calls": 0, "cost": 0.0, "on_main": 0.0,
                                     "routing_savings": 0.0, "isolation_savings": 0.0, "models": set()})
     sessions = defaultdict(lambda: {"calls": 0, "cost": 0.0, "cache_savings": 0.0, "routing_savings": 0.0,
@@ -232,12 +241,13 @@ def collect(view, params):
         msgs.append(m)
     for r in obs_db or []:  # shaped like a transcript call, so the loop below prices it the same way
         msgs.append({"ts": r["ts"], "model": r["model"], "family": r["family"], "cost": r["cost"],
-                     "nocache": r["nocache"], "calls": r["calls"], "is_subagent": False,
+                     "nocache": r["nocache"], "calls": r["calls"], "is_subagent": False, "usage": r["usage"],
                      "session_id": r["content_session_id"], "project": None, "claude_mem": True})
     span = (max(m["ts"] for m in msgs) - min(m["ts"] for m in msgs)) if msgs else 0
     bucket_s = 3600 if span <= 3 * 86400 else 86400
     timeline = defaultdict(lambda: defaultdict(float))
 
+    default_ttl = table().get("default_cache_write_ttl") or "5m"
     for m in msgs:
         c = m["cost"]
         if c is None:
@@ -256,6 +266,10 @@ def collect(view, params):
             bm[p] += c[p]
         bm["total"] += c["total"]
         bm["nocache"] += nc
+        u = m.get("usage", m)  # claude-mem rows keep their token counts under "usage"
+        w5m, w1h = _ttl_split(u, default_ttl)
+        for k, v in zip(CACHE_TOKENS, (u["input_tokens"], w5m, w1h, u["cache_read_input_tokens"])):
+            bm[k] += v
         if m.get("claude_mem"):
             mem["observer_cost"] += c["total"]
             mem["observer_calls"] += n
@@ -335,6 +349,7 @@ def collect(view, params):
     waste, waste_rows = cache_waste(threads, view.since, ok=view._ok_model)
     gaps = idle_gaps(threads, view.since, ok=view._ok_model)
     t = table()
+    cache_tok = {k: sum(v[k] for v in by_model.values()) for k in CACHE_TOKENS}
     data = {
         "pricing": {"source": t.get("_source"), "fetched": t.get("_fetched"),
                     "billing": "subscription login: API-equivalent cost, not billed per token"
@@ -348,6 +363,11 @@ def collect(view, params):
             "routing_savings": _r(totals["routing_savings"]), "isolation_savings_est": _r(isolation_total),
             "cost_per_call": _r(totals["cost"] / totals["calls"], 5) if totals["calls"] else None,
             "claude_code_cost": _r(totals["main_cost"] + totals["subagent_cost"]),
+        },
+        "cache_tokens": {
+            "input": cache_tok["input_tokens"], "write_5m": cache_tok["write_5m_tokens"],
+            "write_1h": cache_tok["write_1h_tokens"], "read": cache_tok["cache_read_tokens"],
+            "hit_rate_pct": _hit_rate(cache_tok),
         },
         "cache_waste": {
             "wasted_tokens": waste["tokens"], "written_tokens": waste["written"],
@@ -371,7 +391,8 @@ def collect(view, params):
             {"scenario": "Without claude-mem (est.)", "cost": _r(totals["cost"] - mem_total)},
         ],
         "by_model": sorted(({"model": k, **{p: _r(v[p]) for p in PARTS}, "calls": v["calls"], "total": _r(v["total"]),
-                             "nocache": _r(v["nocache"]), "cache_savings": _r(v["nocache"] - v["total"])}
+                             "nocache": _r(v["nocache"]), "cache_savings": _r(v["nocache"] - v["total"]),
+                             **{k: v[k] for k in CACHE_TOKENS}, "hit_rate_pct": _hit_rate(v)}
                             for k, v in by_model.items()), key=lambda r: -r["total"]),
         "by_agent": sorted(({"agent_type": k, "runs": len(v["runs"]), "calls": v["calls"], "models": sorted(v["models"]),
                              "cost": _r(v["cost"]), "on_main_model": _r(v["on_main"]),
