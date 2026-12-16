@@ -2,7 +2,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -10,7 +14,9 @@ os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price f
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import server  # noqa: E402
 from collectors import _price_refresh as pr, _pricing  # noqa: E402
+from collectors.transcript_index import TranscriptIndex  # noqa: E402
 
 BUNDLED = _pricing.PRICING_FILE
 PAGE = (Path(__file__).parent / "fixtures" / "pricing_page.md").read_text()
@@ -102,3 +108,78 @@ class MergeTests(unittest.TestCase):
         for key in ("web_search_per_1k", "inference_geo_multipliers", "default_cache_write_ttl", "_notes"):
             self.assertEqual(new[key], cur[key])
         self.assertEqual(cur["models"]["claude-opus-5-5"]["output"], 20)  # input not mutated
+
+
+class RefreshTests(SavedFileCase):
+    def test_saves_and_applies_without_restart(self):
+        self.assertFalse(self.saved.parent.exists())
+        page = PAGE.replace("$0.10 / MTok<sup>2</sup> | $10 / MTok", "$0.10 / MTok<sup>2</sup> | $9 / MTok")
+        with mock.patch.object(pr, "fetch", return_value=page):
+            report = pr.refresh(today="2999-01-01")
+        self.assertEqual(report["file"], str(self.saved))
+        self.assertEqual(report["fetched"], "2999-01-01")
+        self.assertEqual(_pricing.table()["models"]["claude-sonnet-5-5"]["output"], 9)
+
+    def test_network_error_leaves_saved_file_alone(self):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            with self.assertRaisesRegex(pr.RefreshError, "offline"):
+                pr.refresh()
+        self.assertFalse(self.saved.exists())
+
+    def test_unwritable_target_is_reported(self):
+        self.saved.parent.write_text("a file where the folder should be")
+        with mock.patch.object(pr, "fetch", return_value=PAGE):
+            with self.assertRaisesRegex(pr.RefreshError, "could not save"):
+                pr.refresh(today="2999-01-01")
+
+    def test_second_refresh_is_refused_while_one_runs(self):
+        def nested():
+            with self.assertRaisesRegex(pr.RefreshError, "already running"):
+                pr.refresh()
+            return PAGE
+        with mock.patch.object(pr, "fetch", side_effect=nested):
+            pr.refresh(today="2999-01-01")
+
+
+class EndpointTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = mock.patch.object(server, "INDEX", TranscriptIndex(tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        server._cache["stale"] = 1
+        self.addCleanup(server._cache.clear)
+
+    def post(self, path="/api/pricing/refresh", ctype="application/json"):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.httpd.server_port}{path}", data=b"{}",
+                                     headers={"Content-Type": ctype}, method="POST")
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with direct.open(req, timeout=5) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.load(e)
+
+    def test_refresh_returns_report_and_drops_cached_results(self):
+        with mock.patch.object(pr, "refresh", return_value={"changes": []}):
+            self.assertEqual(self.post(), (200, {"changes": []}))
+        self.assertEqual(server._cache, {})
+
+    def test_other_content_types_cannot_trigger_it(self):
+        with mock.patch.object(pr, "refresh") as refresh:
+            self.assertEqual(self.post(ctype="text/plain")[0], 415)
+        refresh.assert_not_called()
+
+    def test_refresh_error_is_reported(self):
+        with mock.patch.object(pr, "refresh", side_effect=pr.RefreshError("nope")):
+            self.assertEqual(self.post(), (502, {"error": "nope"}))
+        self.assertEqual(server._cache, {"stale": 1})
+
+    def test_unknown_post_path(self):
+        self.assertEqual(self.post(path="/api/other")[0], 404)

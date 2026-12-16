@@ -5,7 +5,21 @@ Anything unexpected raises RefreshError: a half-read page must never change cost
 from __future__ import annotations
 
 import copy
+import datetime
+import http.client
+import json
+import os
 import re
+import tempfile
+import threading
+import urllib.request
+
+from . import _pricing
+
+URL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
+TIMEOUT_S = 15
+MAX_BYTES = 2_000_000
+_running = threading.Lock()
 
 MIN_MODELS = 10
 COLUMNS = ("base input", "5m", "1h", "cache hits", "output")
@@ -117,3 +131,45 @@ def merge(current: dict, parsed: dict, today: str):
     new["_fetched"] = today
     unlisted = [m for m in current["models"] if m not in parsed]
     return new, {"changes": changes, "added": added, "unlisted": unlisted}
+
+
+def fetch() -> str:
+    try:
+        req = urllib.request.Request(URL, headers={"User-Agent": "usage-saver-dashboard"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            body = r.read(MAX_BYTES + 1)
+        if len(body) > MAX_BYTES:
+            raise RefreshError("the pricing page is unexpectedly large")
+        return body.decode("utf-8")
+    except (OSError, UnicodeDecodeError, http.client.HTTPException) as e:
+        raise RefreshError(f"could not download the pricing page: {e}") from e
+
+
+def _save(data: dict, path) -> None:
+    """Write beside the target, then rename, so a reload never reads half a file."""
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except OSError as e:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+        raise RefreshError(f"could not save {path}: {e}") from e
+
+
+def refresh(today: str | None = None) -> dict:
+    """Download, check, merge and save; returns what changed."""
+    if not _running.acquire(blocking=False):
+        raise RefreshError("a refresh is already running")
+    try:
+        parsed = parse(fetch())
+        today = today or datetime.date.today().isoformat()
+        new, report = merge(_pricing.table(), parsed, today)
+        path = _pricing.override_path()
+        _save(new, path)
+        return {**report, "fetched": today, "file": str(path)}
+    finally:
+        _running.release()

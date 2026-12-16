@@ -9,6 +9,7 @@ Endpoints (all accept the shared filters ?range=1h|6h|24h|7d|30d|all &project= &
     GET /api/m/<id>         -> output of collector <id> (+ any module-specific params)
     GET /api/all            -> every collector in one response (handy for scripts/tests)
     GET /api/health         -> index stats (files, dedup counts, scan time, generation)
+    POST /api/pricing/refresh -> re-read Anthropic's pricing page and save the rates (JSON content type)
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from collectors import REGISTRY  # noqa: E402
+from collectors import REGISTRY, _price_refresh  # noqa: E402
 from collectors.transcript_index import TranscriptIndex  # noqa: E402
 
 PUBLIC = HERE / "public"
@@ -49,13 +50,14 @@ def make_view(q: dict):
 def run_collector(mid: str, q: dict):
     INDEX.refresh()
     key = (mid, tuple(sorted(q.items())), INDEX.generation, int(time.time() // 30))  # 30s cap for range drift
-    if key in _cache:
-        return _cache[key]
+    hit = _cache.get(key)
+    if hit is not None:
+        return hit
     with INDEX.lock:  # refresh() mutates index state; collectors iterate it lazily
         out = REGISTRY[mid]["collect"](make_view(q), q)
-    if len(_cache) > 256:
-        _cache.clear()
-    _cache[key] = out
+        if len(_cache) > 256:
+            _cache.clear()
+        _cache[key] = out  # stored under the lock: a price refresh cannot be overtaken by an older result
     return out
 
 
@@ -125,6 +127,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(run_collector(mid, q))
             return self._static(u.path)
         except Exception as e:  # keep serving; surface the error to the UI
+            traceback.print_exc()
+            return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    def do_POST(self):
+        # JSON only: another website cannot send that type without a CORS preflight, which is never answered.
+        try:
+            if urlparse(self.path).path != "/api/pricing/refresh":
+                return self._json({"error": "not found"}, 404)
+            if self.headers.get_content_type() != "application/json":
+                return self._json({"error": "Content-Type must be application/json"}, 415)
+            self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1024))
+            report = _price_refresh.refresh()
+            with INDEX.lock:
+                _cache.clear()
+            return self._json(report)
+        except _price_refresh.RefreshError as e:
+            return self._json({"error": str(e)}, 502)
+        except Exception as e:
             traceback.print_exc()
             return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
 
