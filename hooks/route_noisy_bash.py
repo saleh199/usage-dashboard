@@ -27,7 +27,7 @@ log_pattern = re.compile(
     r"|gcloud(?:\s+\S+)*?\s+logging\s+(?:read|tail)\b"
     r"|az\s+monitor\s+(?:log-analytics|activity-log)\b"
     r"|(?:heroku|fly|flyctl|vercel|railway)\s+logs\b"
-    r"|tail\b[^|;&]*\s(?:-[a-zA-Z]*[fF][a-zA-Z]*\b|--follow\b)"
+    r"|tail\b(?:\\\n|[^|;&\n])*\s(?:-[a-zA-Z]*[fF][a-zA-Z]*\b|--follow\b)"
     r")"
 )
 

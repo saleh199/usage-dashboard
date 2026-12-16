@@ -43,6 +43,14 @@ class RoutingHookTests(unittest.TestCase):
                 p = run("route_noisy_bash.py", json.dumps({"agent_type": agent, "tool_input": {"command": cmd}}))
                 self.assertEqual(p.returncode, 2 if blocked else 0, p.stderr)
 
+    def test_a_flag_on_a_later_line_does_not_belong_to_tail(self):
+        p = run("route_noisy_bash.py", json.dumps({"tool_input": {"command": "cat a | tail -n 5\ngrep -F x y"}}))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_continued_line_is_still_the_same_tail(self):
+        p = run("route_noisy_bash.py", json.dumps({"tool_input": {"command": "tail -n 50 \\\n  -f app.log"}}))
+        self.assertEqual(p.returncode, 2, p.stderr)
+
     def test_block_message_names_the_plugin_agent(self):
         p = run("route_noisy_bash.py", json.dumps({"tool_input": {"command": "pytest"}}))
         self.assertIn("`usage-saver:test-runner` subagent", p.stderr)
@@ -109,6 +117,13 @@ class EnsureDashboardTests(unittest.TestCase):
     def test_runs_server_rejects_bad_and_unrelated_pids(self):
         for pid in (-1, 0, 1, "12", None, os.getpid()):
             self.assertFalse(ensure_dashboard.runs_server(pid, "/nowhere"), pid)
+
+    def test_runs_server_accepts_the_process_running_that_server(self):
+        (self.cache / "server.py").write_text("import time\ntime.sleep(30)\n")
+        proc = subprocess.Popen([sys.executable, str(self.cache / "server.py")])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        self.assertTrue(ensure_dashboard.runs_server(proc.pid, str(self.cache)))
 
     def test_replaces_only_an_older_sibling_install(self):
         new, old = self.install("0.2.0"), self.cache / "0.1.0"
