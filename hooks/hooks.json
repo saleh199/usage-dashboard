@@ -33,6 +33,14 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/ensure_dashboard.py"
             ],
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/ensure_claude_mem.py"
+            ],
+            "timeout": 120
           }
         ]
       }

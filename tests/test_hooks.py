@@ -12,6 +12,7 @@ os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price f
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "hooks"))
 
+import ensure_claude_mem  # noqa: E402
 import ensure_dashboard  # noqa: E402
 
 CASES = [  # (agent, command, blocked)
@@ -134,6 +135,61 @@ class EnsureDashboardTests(unittest.TestCase):
         self.assertFalse(ensure_dashboard.outdated({**running, "version": "0.3.0"}, new))
         self.assertFalse(ensure_dashboard.outdated({**running, "app_dir": str(new)}, new))
         self.assertFalse(ensure_dashboard.outdated({**running, "app_dir": str(self.cache / "worktree")}, new))
+
+
+class EnsureClaudeMemTests(unittest.TestCase):
+    def check(self, listing, install=(0, "", ""), which="/bin/claude"):
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd[1:])
+            result = listing if cmd[1:3] == ["plugin", "list"] else install
+            if isinstance(result, Exception):
+                raise result
+            return subprocess.CompletedProcess(cmd, *result)
+
+        with mock.patch.object(ensure_claude_mem.shutil, "which", return_value=which), \
+                mock.patch.object(ensure_claude_mem.subprocess, "run", fake):
+            return ensure_claude_mem.check(), [c for c in calls if c[:2] == ["plugin", "install"]]
+
+    def listing(self, *plugins):
+        return 0, json.dumps([{"id": i, "enabled": e} for i, e in plugins]), ""
+
+    def test_missing_is_installed_and_announced(self):
+        message, installs = self.check(self.listing(("superpowers@x", True)))
+        self.assertEqual(installs, [["plugin", "install", "claude-mem", "--marketplace", "thedotmack/claude-mem",
+                                     "--scope", "user"]])
+        self.assertIn("claude-mem was missing, so I installed it. Restart Claude Code to activate it.", message)
+
+    def test_a_failed_install_gives_the_reason_and_the_command(self):
+        for install, reason in (((1, "", "no network"), "no network"), ((1, "clone failed", ""), "clone failed"),
+                                ((3, "", ""), "exit code 3"),
+                                (subprocess.TimeoutExpired("claude", 90), "timed out"),
+                                (OSError("boom"), "boom")):
+            message, _ = self.check(self.listing(), install)
+            self.assertIn(reason, message)
+            self.assertIn("claude plugin install claude-mem --marketplace thedotmack/claude-mem", message)
+
+    def test_disabled_is_only_warned_about(self):
+        message, installs = self.check(self.listing(("claude-mem@thedotmack", False)))
+        self.assertEqual(installs, [])
+        self.assertIn("claude-mem is disabled", message)
+        self.assertIn("claude plugin enable claude-mem@thedotmack", message)
+
+    def test_any_enabled_copy_is_silent(self):
+        listing = self.listing(("claude-mem@thedotmack", False), ("claude-mem@other", True))
+        self.assertEqual(self.check(listing), (None, []))
+
+    def test_never_installs_on_a_guess(self):
+        for listing in ((1, "[]", "err"), (0, "not json", ""), (0, "{}", ""), (0, "[1]", ""),
+                        subprocess.TimeoutExpired("claude", 15), OSError("boom")):
+            self.assertEqual(self.check(listing), (None, []), listing)
+        self.assertEqual(self.check(self.listing(), which=None), (None, []))
+
+    def test_the_hook_limit_covers_both_timeouts(self):
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["SessionStart"][0]["hooks"]
+        limit = next(h["timeout"] for h in hooks if h["args"][0].endswith("ensure_claude_mem.py"))
+        self.assertGreater(limit, ensure_claude_mem.LIST_TIMEOUT + ensure_claude_mem.INSTALL_TIMEOUT)
 
 
 if __name__ == "__main__":
