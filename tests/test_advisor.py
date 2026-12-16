@@ -2,6 +2,7 @@
 
 Shapes copied from a real Claude Code 2.1.34x transcript (advice content redacted there too).
 """
+import json
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from collectors import REGISTRY  # noqa: E402
 from collectors._pricing import price  # noqa: E402
+from collectors.cost_savings import cache_waste  # noqa: E402
 from collectors.transcript_index import TranscriptIndex  # noqa: E402
 from test_transcript_index import SID, assistant, ts, usage, write  # noqa: E402
 
@@ -68,6 +70,28 @@ class AdvisorTests(unittest.TestCase):
         caller = [m for m in msgs if not m.get("advisor")][0]
         self.assertEqual(caller["output_tokens"], 926)  # top-level usage unchanged, no double count
         self.assertAlmostEqual(price(caller)["total"], caller["cost"]["total"])
+
+    def test_prompt_size_uses_one_leg_not_the_sum(self):
+        with self.main.open("a") as f:
+            f.write(json.dumps(assistant("msg_b", 40, "claude-opus-5-5", [{"type": "text", "text": "ok"}],
+                                         usage(2, 4544, 61493, 10))) + "\n")
+        self.ix.refresh(force=True)
+        out = REGISTRY["context_health"]["collect"](self.ix.view(), {})
+        self.assertEqual(out["totals"]["busts"], 0)
+        self.assertEqual(out["curve"][0]["context"], 2 + 1126 + 60367)
+        self.assertEqual(out["curve"][0]["cache_read"], 60367)
+        fs = next(fs for fs, _ in self.ix.view().thread_list())
+        self.assertEqual(fs.later_calls(0), 2)
+        _, rows = cache_waste(list(self.ix.view().thread_list()), 0, now=2e10)
+        # msg_a's last-leg write (1,126) was read by msg_b; only msg_b's own write is unread
+        self.assertEqual(rows[0]["wasted_tokens"], 4544)
+
+    def test_real_prefix_loss_is_still_a_bust(self):
+        with self.main.open("a") as f:
+            f.write(json.dumps(assistant("msg_b", 40, "claude-opus-5-5", [{"type": "text", "text": "ok"}],
+                                         usage(2, 60000, 1000, 10))) + "\n")
+        self.ix.refresh(force=True)
+        self.assertEqual(REGISTRY["context_health"]["collect"](self.ix.view(), {})["totals"]["busts"], 1)
 
     def test_cost_totals_include_advisor(self):
         msgs = list(self.ix.view().messages())

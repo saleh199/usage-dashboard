@@ -35,6 +35,7 @@ from collections import Counter, defaultdict
 
 from ._pricing import price, rates_for, table, unit_rates
 from .claude_mem import OBSERVER_PATH, injected_context, observer_calls
+from .transcript_index import prompt_leg
 from .transcript_index import est_tokens
 
 MODULE = {"id": "cost_savings", "title": "Cost & Savings", "order": 5}
@@ -72,12 +73,13 @@ def cache_waste(threads, since, now=None, ok=lambda m: True):
                 continue
             w1h, w5m = m["cache_write_1h"] or 0, m["cache_write_5m"] or 0
             ttl = TTL_S["1h" if w1h > w5m or (not (w1h or w5m) and default_ttl == "1h") else "5m"]
-            best = 0
+            end = prompt_leg(m)
+            best = end["cache_read_input_tokens"]  # a later leg of this response already read the earlier one's write
             for n in msgs[i + 1:]:
                 if n["ts"] - m["ts"] > ttl:
                     break
-                best = max(best, n["cache_read_input_tokens"])
-            unread = min(cw, max(0, m["cache_read_input_tokens"] + cw - best))
+                best = max(best, prompt_leg(n, first=True)["cache_read_input_tokens"])
+            unread = min(cw, max(0, end["cache_read_input_tokens"] + end["cache_creation_input_tokens"] - best))
             row["written"] += cw
             if now - m["ts"] < ttl:
                 tot["pending_tokens"] += unread  # TTL still running: it may yet be read
@@ -146,9 +148,11 @@ def idle_gaps(threads, since, ok=lambda m: True):
             mid = False  # a 5m-1h break: read under a 1h cache, rewritten under a 5m one
             if a is not None:
                 gap = b["ts"] - a["ts"]
-                prefix = a["cache_read_input_tokens"] + a["cache_creation_input_tokens"]
-                carried = min(prefix, cr + cw)              # earlier context this call resends
-                rebuilt = min(cw, max(0, prefix - cr))       # ...that had to be written again
+                end, start = prompt_leg(a), prompt_leg(b, first=True)
+                prefix = end["cache_read_input_tokens"] + end["cache_creation_input_tokens"]
+                start_cr, start_cw = start["cache_read_input_tokens"], start["cache_creation_input_tokens"]
+                carried = min(prefix, start_cr + start_cw)          # earlier context this call resends
+                rebuilt = min(start_cw, max(0, prefix - start_cr))  # ...that had to be written again
                 a5, a1 = _ttl_split(a, default_ttl)  # the earlier call's writes; a pure read keeps the thread's TTL
                 ttl = "1h" if a1 > a5 else "5m" if a5 else thread_ttl
                 w = u["cache_write_" + ttl]
@@ -170,8 +174,10 @@ def idle_gaps(threads, since, ok=lambda m: True):
                                        "gap_s": round(gap), "ttl": ttl, "model": b["model"],
                                        "rebuilt_tokens": rebuilt, "cost": extra})
             if mid:
-                new = cr + cw - carried
+                reread = max(0, cr - prompt_leg(b, first=True)["cache_read_input_tokens"])  # later legs' reads
+                new = cr + cw - carried - reread
                 c5, c1 = (new + carried) * u["cache_write_5m"], new * u["cache_write_1h"] + carried * u["cache_read"]
+                c5, c1 = c5 + reread * u["cache_read"], c1 + reread * u["cache_read"]
                 tot["premium_1h"] += new * (u["cache_write_1h"] - u["cache_write_5m"])
                 tot["avoided_by_1h"] += carried * (u["cache_write_5m"] - u["cache_read"])
             else:  # same reads and writes under either TTL, only the write rate differs

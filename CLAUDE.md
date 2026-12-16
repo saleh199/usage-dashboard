@@ -68,6 +68,8 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
   are **not** in the top-level usage. `FileState.advisor` prices them as separate calls that `View.messages()` yields
   with `advisor: True` (so every cost total includes them). They stay out of `fs.messages`, the context curve and
   repeat detection. `attachment.type == "advisor_tool"` marks the tool being switched on.
+- With an advisor call, top-level usage **sums** the `message` legs in `usage.iterations`, so it is right for billing
+  but about double the prompt size. Use `transcript_index.prompt_leg()` for context sizes and cache prefixes.
 - `api-request-route.credential == "login"` means a subscription, so cost figures are API-equivalent, not a bill.
 
 ## Cost and estimates

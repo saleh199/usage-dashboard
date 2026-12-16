@@ -2,13 +2,17 @@
 or individual subagent run).
 
 Definitions (per deduplicated API call, in transcript order):
-  context   = input + cache_write + cache_read   (prompt size the model saw)
+  context   = input + cache_write + cache_read   (prompt size the model saw). A response with an advisor
+              call has several `message` legs that the top-level usage sums, so this is the last leg;
+              the bust test reads the first leg of the new call.
   uncached  = input + cache_write                (tokens not served from cache)
   cache bust: previous context >= 5k, this context is >= 50% of it (so not a /compact reset),
               but cache_read < 50% of the previous context -> the cached prefix was lost.
   spike:    uncached > SPIKE (default 10_000; override with ?spike=)
 """
 from __future__ import annotations
+
+from .transcript_index import PROMPT_FIELDS, prompt_leg
 
 MODULE = {"id": "context_health", "title": "Context Health", "order": 30}
 
@@ -19,13 +23,15 @@ def _analyze(msgs, spike):
     for m in sorted(msgs, key=lambda m: m["seq"]):
         if m["family"] == "synthetic" or m.get("advisor"):
             continue  # an advisor run is a separate model reading the transcript, not this thread's context
-        ctx = m["input_tokens"] + m["cache_creation_input_tokens"] + m["cache_read_input_tokens"]
+        end, start = prompt_leg(m), prompt_leg(m, first=True)
+        ctx = sum(end[f] for f in PROMPT_FIELDS)
+        start_ctx = sum(start[f] for f in PROMPT_FIELDS)
         unc = m["input_tokens"] + m["cache_creation_input_tokens"]
-        bust = bool(prev and prev >= 5000 and ctx >= .5 * prev and m["cache_read_input_tokens"] < .5 * prev)
+        bust = bool(prev and prev >= 5000 and start_ctx >= .5 * prev and start["cache_read_input_tokens"] < .5 * prev)
         sp = unc > spike
         busts += bust
         spikes += sp
-        curve.append({"i": len(curve) + 1, "ts": m["ts"], "context": ctx, "cache_read": m["cache_read_input_tokens"],
+        curve.append({"i": len(curve) + 1, "ts": m["ts"], "context": ctx, "cache_read": end["cache_read_input_tokens"],
                       "uncached": unc, "output": m["output_tokens"], "model": m["model"],
                       "tools": m["tools"], "bust": bust, "spike": sp})
         prev = ctx

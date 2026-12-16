@@ -46,6 +46,7 @@ def est_tokens(res: dict) -> int:
 
 
 USAGE_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+PROMPT_FIELDS = USAGE_FIELDS[:3]
 EXTRA_USAGE = ("cache_write_5m", "cache_write_1h", "web_search_requests")  # also deduped by max
 HOOK_BLOCK_RE = re.compile(r"^(?:Error: )?(?P<event>\w+):(?P<tool>\w+) hook error: \[(?P<hook>.*?)\]: (?P<msg>(?:Blocked|[A-Z]).*)", re.S)
 ROUTED_TO_RE = re.compile(r"`([a-z0-9-]+)` subagent")
@@ -104,6 +105,12 @@ def _text(content) -> str:
     if isinstance(content, list):
         return "".join(c.get("text") or "" for c in content if isinstance(c, dict) and isinstance(c.get("text") or "", str))
     return ""
+
+
+def prompt_leg(m: dict, first: bool = False) -> dict:
+    """The usage that describes the prompt: the response's last (or first) `message` leg when the top-level
+    usage summed several, else the call itself. For sizes and cache prefixes, never for billing."""
+    return m.get("first_leg" if first else "last_leg") or m
 
 
 @dataclass
@@ -221,6 +228,10 @@ class FileState:
         for f, v in extra.items():
             if (v or 0) > rec[f]:
                 rec[f] = v
+        its = [it for it in (u.get("iterations") or []) if isinstance(it, dict) and it.get("type") == "message"]
+        if len(its) > 1:  # server tool (advisor): top-level usage sums the legs, so keep each end's prompt
+            for key, it in (("first_leg", its[0]), ("last_leg", its[-1])):
+                rec[key] = {f: it.get(f) or 0 for f in PROMPT_FIELDS}
         rec["speed"] = u.get("speed") or rec["speed"]
         rec["inference_geo"] = u.get("inference_geo") or rec["inference_geo"]
         self._advisor_iterations(mid, rec, u)
@@ -342,7 +353,7 @@ class FileState:
         Used to estimate how many times text added at `after_ts` is re-read from cache."""
         n, prev = 0, None
         for m in sorted(self.messages.values(), key=lambda m: m["seq"]):
-            ctx = m["input_tokens"] + m["cache_creation_input_tokens"] + m["cache_read_input_tokens"]
+            ctx = sum(prompt_leg(m)[f] for f in PROMPT_FIELDS)
             if m["ts"] > after_ts:
                 if prev and ctx < .5 * prev:
                     break
