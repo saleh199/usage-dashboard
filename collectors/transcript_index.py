@@ -13,6 +13,10 @@ Schema notes (verified on Claude Code 2.1.34x transcripts):
   next `type: "user"` line, keyed by `tool_use_id`.
 * A PreToolUse hook that exits 2 shows up as an error tool_result whose text starts with
   `PreToolUse:<Tool> hook error: ["<hook command>"]: <stderr>`.
+* An advisor call is a `server_tool_use` block named "advisor" whose `advisor_tool_result` arrives in
+  the same assistant response (other server tools are not indexed as tool calls).  The advisor's own tokens are NOT in the
+  top-level usage: they are a `usage.iterations[]` entry with type "advisor_message" and its own model,
+  so each one is indexed as a separate priced call (FileState.advisor).
 * Successful hook runs are `type: "attachment"` lines with attachment.type == "hook_success"
   (hookEvent, hookName, command, durationMs, exitCode).
 
@@ -132,6 +136,8 @@ class FileState:
     compactions: list = field(default_factory=list)   # compact_boundary records
     has_origin: bool = False                          # newer transcripts mark prompts with `origin`
     parent_prompt: int | None = None                  # subagents: index of the parent prompt that spawned them
+    advisor: dict = field(default_factory=dict)       # "<message.id>#<n>" -> advisor model call (usage.iterations)
+    advisor_toggles: list = field(default_factory=list)  # advisor_tool attachments (enabled/disabled, model)
 
     # ---- parsing -------------------------------------------------------------------------
     def feed(self, line: str) -> None:
@@ -177,6 +183,9 @@ class FileState:
                     "kinds": a.get("hookKinds") or [],
                     "items": [{"chars": len(t), "head": t[:400]} for t in items if isinstance(t, str)],
                 })
+            if a.get("type") == "advisor_tool":
+                self.advisor_toggles.append({"ts": parse_ts(d.get("timestamp")), "available": a.get("available"),
+                                             "model": a.get("model"), "change": a.get("toolChange")})
             if a.get("type") == "hook_success":
                 self.hooks.append({
                     "ts": parse_ts(d.get("timestamp")),
@@ -214,8 +223,27 @@ class FileState:
                 rec[f] = v
         rec["speed"] = u.get("speed") or rec["speed"]
         rec["inference_geo"] = u.get("inference_geo") or rec["inference_geo"]
+        self._advisor_iterations(mid, rec, u)
+        line_ts = parse_ts(d.get("timestamp"))
         for c in m.get("content") or []:
-            if isinstance(c, dict) and c.get("type") == "tool_use":
+            if not isinstance(c, dict):
+                continue
+            ctype = c.get("type") or ""
+            if ctype == "server_tool_use" and c.get("name") == "advisor" and c.get("id") not in self.tool_uses:
+                tid = c.get("id")
+                rec["tools"].append(c.get("name"))
+                rec.setdefault("advisor_tids", []).append(tid)
+                self.tool_uses[tid] = {"id": tid, "name": c.get("name"), "ts": line_ts or rec["ts"], "msg_id": mid,
+                                       "server": True, "command": None, "subagent_type": None, "description": None,
+                                       "target": None, "input_hash": None}
+            elif ctype == "advisor_tool_result" and c.get("tool_use_id"):
+                body = c.get("content")
+                btype = body.get("type", "") if isinstance(body, dict) else ""
+                self.tool_results[c["tool_use_id"]] = {
+                    "id": c["tool_use_id"], "ts": line_ts, "is_error": "error" in btype, "hook_block": None,
+                    "chars": _text_len(body) if isinstance(body, (list, str)) else 0, "images": 0,
+                    "redacted": "redacted" in btype}
+            if ctype == "tool_use":
                 tid = c.get("id")
                 if tid in self.tool_uses:
                     continue
@@ -230,6 +258,28 @@ class FileState:
                                     if isinstance(inp.get(k), str)), None),
                     "input_hash": hashlib.sha1(json.dumps(inp, sort_keys=True, default=str).encode()).hexdigest()[:12],
                 }
+
+    def _advisor_iterations(self, mid, rec: dict, u: dict) -> None:
+        """Advisor runs are `advisor_message` entries in usage.iterations, billed on the advisor's model
+        and left out of the top-level usage. Deduped per (message, n) with the max of each field."""
+        its = [it for it in (u.get("iterations") or []) if isinstance(it, dict) and it.get("type") == "advisor_message"]
+        for n, it in enumerate(its):
+            key = f"{mid}#{n}"
+            a = self.advisor.get(key)
+            if a is None:
+                a = self.advisor[key] = {
+                    "id": key, "msg_id": mid, "n": n, "seq": rec["seq"], "ts": rec["ts"], "advisor": True,
+                    "model": it.get("model") or "", "family": model_family(it.get("model")), "tools": [],
+                    **{f: 0 for f in USAGE_FIELDS + EXTRA_USAGE}, "speed": None, "inference_geo": None,
+                    "prompt": rec["prompt"], "caller_model": rec["model"],
+                }
+            cc = it.get("cache_creation") or {}
+            vals = {**{f: it.get(f) for f in USAGE_FIELDS}, "cache_write_5m": cc.get("ephemeral_5m_input_tokens"),
+                    "cache_write_1h": cc.get("ephemeral_1h_input_tokens")}
+            for f, v in vals.items():
+                if isinstance(v, (int, float)) and v > a[f]:
+                    a[f] = v
+            a["inference_geo"] = rec["inference_geo"]  # same request, same data-residency setting
 
     def _user(self, d: dict) -> None:
         m = d.get("message") or {}
@@ -497,6 +547,33 @@ class View:
                     if fs.agent_id:
                         out["prompt"] = fs.parent_prompt if fs.parent_prompt is not None else -1
                     yield out
+            for rec in fs.advisor.values():  # advisor model runs, priced on their own model
+                if rec["ts"] >= self.since and self._ok_model(rec):
+                    out = {**ctx, **rec, "cost": price(rec)}
+                    if fs.agent_id:
+                        out["prompt"] = fs.parent_prompt if fs.parent_prompt is not None else -1
+                    yield out
+
+    def advisor_calls(self):
+        """Advisor runs (also part of messages()), joined with their server_tool_use call and result:
+        `latency_s` is result time minus call time, `error` whether the result was an error."""
+        for m in self.messages():
+            if not m.get("advisor"):
+                continue
+            fs = next(f for f, c in self.threads if c["session_id"] == m["session_id"] and c["agent_id"] == m["agent_id"])
+            caller = fs.messages.get(m["msg_id"]) or {}
+            tids = caller.get("advisor_tids") or []
+            tid = tids[m["n"]] if m["n"] < len(tids) else None
+            tu, res = fs.tool_uses.get(tid) or {}, fs.tool_results.get(tid) or {}
+            lat = res["ts"] - tu["ts"] if tu.get("ts") and res.get("ts") else None
+            yield {**m, "tool_use_id": tid, "latency_s": lat if lat is None or lat >= 0 else None,
+                   "error": bool(res.get("is_error")), "answered": bool(res)}
+
+    def advisor_toggles(self):
+        for fs, ctx in self.threads:
+            for t in fs.advisor_toggles:
+                if t["ts"] >= self.since:
+                    yield {**ctx, **t}
 
     def reported_costs(self):
         """Claude Code's own cost-state totals per thread file (not filtered by range/model)."""

@@ -259,7 +259,7 @@ def collect(view, params):
         s["project"] = m["project"]
         s["last_ts"] = max(s["last_ts"], m["ts"])
         timeline[int(m["ts"] // bucket_s * bucket_s)][m["family"]] += c["total"]
-        if m["is_subagent"]:
+        if m["is_subagent"] and not m.get("advisor"):  # the advisor's model is not a routing choice
             a = by_agent[m["agent_type"] or "unknown"]
             a["runs"].add(m["agent_id"])
             a["calls"] += 1
@@ -308,7 +308,7 @@ def collect(view, params):
     recon = []
     for rc in view.reported_costs():
         fs = next(f for f, c in threads if c["session_id"] == rc["session_id"] and c["agent_id"] == rc["agent_id"])
-        computed = sum((price(m) or {}).get("total", 0) for m in fs.messages.values())
+        computed = sum((price(m) or {}).get("total", 0) for m in [*fs.messages.values(), *fs.advisor.values()])
         recon.append({"session_id": rc["session_id"], "thread": rc["agent_type"] or "main", "project": rc["project"],
                       "reported_usd": _r(rc["reported_usd"]), "computed_usd": _r(computed),
                       "delta_pct": _r(100 * (computed - rc["reported_usd"]) / rc["reported_usd"], 1)

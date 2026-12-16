@@ -141,8 +141,8 @@ def _detail(sid, threads, main_fs, rows, calls, comps, meta):
         start, end = min(m["ts"] for m in msgs), max(m["ts"] for m in msgs)
         runs.append({"agent_type": ctx["agent_type"] or "unknown", "agent_id": ctx["agent_id"],
                      "description": fs.agent_meta.get("description"), "ts": start, "duration_s": round(end - start),
-                     "models": sorted({m["family"] for m in msgs if m["family"] != "synthetic"}), "calls": len(msgs),
-                     "cost": _r(sum((price(m) or {}).get("total", 0) for m in msgs)),
+                     "models": sorted({m["family"] for m in msgs if m["family"] != "synthetic"}), "calls": len(msgs) + len(fs.advisor),
+                     "cost": _r(sum((price(m) or {}).get("total", 0) for m in [*msgs, *fs.advisor.values()])),
                      "prompt_n": fs.parent_prompt + 1 if fs.parent_prompt is not None else None})
     runs.sort(key=lambda r: r["ts"])
 

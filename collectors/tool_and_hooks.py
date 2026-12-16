@@ -152,6 +152,8 @@ def collect(view, params):
 def _repeats(calls, seqs):
     groups = {}
     for c in calls:
+        if c.get("server"):
+            continue  # server tools (advisor: always no input) are not retry loops
         key = (c["session_id"], c["agent_id"], c["name"], c["input_hash"])
         g = groups.get(key)
         if g is None:

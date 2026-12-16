@@ -63,6 +63,11 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
   (compaction, away recaps, titles). That gap is expected, not a bug.
 - Prompts are `user` lines with `origin.kind` (human / task-notification / peer). Compactions are
   `system` lines with `subtype == "compact_boundary"`. Session titles are `ai-title` lines.
+- Advisor: each call is a `server_tool_use` named `advisor` with an `advisor_tool_result` (encrypted advice) in the
+  same response. Its tokens are a `usage.iterations[]` entry of type `advisor_message` with its own `model`, and they
+  are **not** in the top-level usage. `FileState.advisor` prices them as separate calls that `View.messages()` yields
+  with `advisor: True` (so every cost total includes them). They stay out of `fs.messages`, the context curve and
+  repeat detection. `attachment.type == "advisor_tool"` marks the tool being switched on.
 - `api-request-route.credential == "login"` means a subscription, so cost figures are API-equivalent, not a bill.
 
 ## Cost and estimates

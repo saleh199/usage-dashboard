@@ -17,8 +17,8 @@ def _analyze(msgs, spike):
     curve, prev = [], None
     busts = spikes = 0
     for m in sorted(msgs, key=lambda m: m["seq"]):
-        if m["family"] == "synthetic":
-            continue
+        if m["family"] == "synthetic" or m.get("advisor"):
+            continue  # an advisor run is a separate model reading the transcript, not this thread's context
         ctx = m["input_tokens"] + m["cache_creation_input_tokens"] + m["cache_read_input_tokens"]
         unc = m["input_tokens"] + m["cache_creation_input_tokens"]
         bust = bool(prev and prev >= 5000 and ctx >= .5 * prev and m["cache_read_input_tokens"] < .5 * prev)

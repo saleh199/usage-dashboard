@@ -72,7 +72,7 @@ def collect(view, params):
         _add(split["subagent" if m["is_subagent"] else "main"], m)
         tok = sum(m[f] for f in USAGE_FIELDS)
         hourly[int(m["ts"] // bucket_s * bucket_s)][m["family"]] += tok
-        if m["is_subagent"]:
+        if m["is_subagent"] and not m.get("advisor"):  # the advisor's model is not a routing choice
             a = by_agent[m["agent_type"] or "unknown"]
             _add(a, m)
             a["runs"].add(m["agent_id"])
