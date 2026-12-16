@@ -1,5 +1,6 @@
 """Model routing: tokens per model family, cache hit %, main vs subagent split, and whether each
-subagent ran on the model its definition asks for (~/.claude/agents/*.md frontmatter `model:`)."""
+subagent ran on the model its definition asked for (~/.claude/agents/*.md frontmatter `model:`), as
+recorded at launch in the run's meta.json, so editing a definition doesn't flag earlier runs."""
 from __future__ import annotations
 
 import os
@@ -91,7 +92,8 @@ def collect(view, params):
             a["families"][m["family"]] += 1
             r = runs.setdefault(m["agent_id"], {
                 "agent_id": m["agent_id"], "agent_type": m["agent_type"], "session_id": m["session_id"],
-                "project": m["project"], "first_ts": m["ts"], "families": set(), "tokens": 0, "calls": 0, "cost": 0.0})
+                "project": m["project"], "first_ts": m["ts"], "families": set(), "tokens": 0, "calls": 0, "cost": 0.0,
+                "launch_model": m["launch_model"]})
             r["families"].add(m["family"])
             r["tokens"] += tok
             r["cost"] = round(r["cost"] + (m.get("cost") or {}).get("total", 0.0), 5)
@@ -110,7 +112,9 @@ def collect(view, params):
         elif expected is None:
             status = "inherit"
         else:
-            status = "ok" if observed == [expected] else "mismatch"
+            off = any(r["families"] != {model_family(r["launch_model"]) if r["launch_model"] else expected}
+                      for r in runs.values() if (r["agent_type"] or "unknown") == name)
+            status = "mismatch" if off else "ok"
         agents.append({**_finish({k: v for k, v in a.items() if k not in ("runs", "families")}),
                        "agent_type": name, "runs": len(a["runs"]), "observed_models": observed,
                        "expected_model": d.get("model"), "defined": name in defs, "status": status})

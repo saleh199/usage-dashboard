@@ -375,6 +375,8 @@ class FileState:
             "agent_id": self.agent_id,
             "agent_type": self.agent_type,
             "is_subagent": self.agent_id is not None,
+            # the definition's model as of launch; None if the caller named one (or meta doesn't say)
+            "launch_model": self.agent_meta.get("model") if self.agent_meta.get("modelNotNamed") else None,
             "title": self.title,
         }
 
