@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 import json
+import os
 import re
 import sys
+
+if os.environ.get("USAGE_SAVER_NO_ROUTING", "") not in ("", "0"):
+    sys.exit(0)
 
 data = json.load(sys.stdin)
 cmd = data.get("tool_input", {}).get("command", "")

@@ -26,6 +26,8 @@ the server before any collector runs, so every module gets them for free.
 |---|---|---|
 | `--projects` / `CLAUDE_PROJECTS_DIR` | `~/.claude/projects` | transcript root |
 | `--host`, `--port` | `127.0.0.1`, `8765` | bind address |
+| `--allow-remote` | off | required for a `--host` other machines can reach. There is no login: anyone who can reach the port can read your transcripts. Use this machine's IP address or host name |
+| `USAGE_SAVER_NO_ROUTING`, `USAGE_SAVER_NO_DASHBOARD` | unset | [turn parts of the plugin off](team-setup.md#turn-parts-off) |
 | `USAGE_SAVER_PORT` | `8765` | dashboard port, for the server and the plugin's auto-start |
 | `CLAUDE_AGENT_DIRS` | — | extra agent-definition dirs (`:`-separated), e.g. a repo's `.claude/agents` |
 | `?spike=` | `10000` | uncached-token spike threshold (Context Health) |

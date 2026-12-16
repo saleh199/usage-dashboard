@@ -16,7 +16,7 @@
 </div>
 
 The dashboard reads the transcripts in `~/.claude/projects/` and needs only Python 3. Your data stays on your machine:
-the server binds to `127.0.0.1`.
+the server binds to `127.0.0.1`. You can [turn parts off or uninstall](docs/team-setup.md#turn-parts-off).
 
 ## ✨ What you get
 

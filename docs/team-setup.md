@@ -13,6 +13,32 @@ The `usage-saver` plugin adds:
 
 claude-mem records your sessions and makes its own model calls, which count against your usage.
 
+## Turn parts off
+
+Set these in the `env` block of `~/.claude/settings.json` (or a project's `.claude/settings.json`), then start a new
+session (any value except `0` or empty turns the part off):
+
+```json
+{"env": {"USAGE_SAVER_NO_ROUTING": "1", "USAGE_SAVER_NO_DASHBOARD": "1"}}
+```
+
+- `USAGE_SAVER_NO_ROUTING`: no commands are blocked and the routing rules are not added. The subagents stay
+  available.
+- `USAGE_SAVER_NO_DASHBOARD`: sessions no longer start the dashboard. A running one is not stopped.
+
+## Stop the dashboard and uninstall
+
+The server keeps running after your sessions end. To stop it (use your port if you changed it):
+
+```bash
+kill $(lsof -tiTCP:8765 -sTCP:LISTEN)
+claude plugin uninstall usage-saver@usage-tools
+claude plugin marketplace remove usage-tools
+```
+
+If you ran `launchd.sh install`, run `launchd.sh uninstall` instead of `kill`. claude-mem is a separate plugin and
+stays installed; remove it with `claude plugin uninstall claude-mem@thedotmack`.
+
 ## Team setup
 
 To set it up for a team project, commit this to the project's `.claude/settings.json`. A plugin cannot set the

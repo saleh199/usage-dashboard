@@ -107,6 +107,8 @@ def announce(p: int, data: Path, deadline: float) -> None:
 
 
 def main() -> None:
+    if os.environ.get("USAGE_SAVER_NO_DASHBOARD", "") not in ("", "0"):
+        return
     deadline = time.monotonic() + BUDGET
     data = Path(os.environ.get("CLAUDE_PLUGIN_DATA") or Path(tempfile.gettempdir()) / "usage-saver")
     data.mkdir(parents=True, exist_ok=True)

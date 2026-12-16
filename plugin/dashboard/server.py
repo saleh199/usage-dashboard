@@ -3,6 +3,9 @@
 
     python3 server.py [--port 8765, or $USAGE_SAVER_PORT] [--host 127.0.0.1] [--projects ~/.claude/projects]
 
+There is no login: --host beyond loopback needs --allow-remote. Requests naming an unknown host are refused (DNS
+rebinding); with --allow-remote, IP addresses and this machine's name are also accepted.
+
 Endpoints (all accept the shared filters ?range=1h|6h|24h|7d|30d|all &project= &model= &session=):
     GET /api/modules        -> registered collectors [{id, title, order}]
     GET /api/filters        -> available projects / models / sessions for the filter bar
@@ -14,9 +17,11 @@ Endpoints (all accept the shared filters ?range=1h|6h|24h|7d|30d|all &project= &
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import mimetypes
 import os
+import socket
 import sys
 import time
 import traceback
@@ -38,6 +43,27 @@ FILTER_KEYS = ("range", "project", "model", "session")
 
 INDEX: TranscriptIndex = None  # set in main()
 _cache: dict = {}
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+ALLOW_REMOTE = False  # set by --allow-remote
+
+
+def is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def is_loopback(host: str) -> bool:
+    return host == "localhost" or (is_ip(host) and ipaddress.ip_address(host).is_loopback)
+
+
+def own_names() -> set:
+    name = socket.gethostname().lower()
+    short = name.split(".")[0]
+    return {name, short, f"{short}.local"}
 
 
 def make_view(q: dict):
@@ -102,7 +128,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _host_allowed(self):
+        """A page that rebinds its domain to 127.0.0.1 still sends that domain as Host."""
+        try:
+            name = urlparse("//" + (self.headers.get("Host") or "")).hostname
+        except ValueError:
+            return False
+        if name in LOCAL_HOSTS or name == self.server.server_address[0]:
+            return True
+        # Rebinding needs a domain the attacker controls: an IP address or this machine's own name is not one.
+        return ALLOW_REMOTE and bool(name) and (is_ip(name) or name in own_names())
+
     def do_GET(self):
+        if not self._host_allowed():
+            return self._json({"error": "unknown Host header"}, 403)
         u = urlparse(self.path)
         q = {k: v[-1] for k, v in parse_qs(u.query).items() if v[-1] != ""}
         try:
@@ -132,6 +171,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         # JSON only: another website cannot send that type without a CORS preflight, which is never answered.
+        if not self._host_allowed():
+            return self._json({"error": "unknown Host header"}, 403)
         try:
             if urlparse(self.path).path != "/api/pricing/refresh":
                 return self._json({"error": "not found"}, 404)
@@ -163,12 +204,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global INDEX
+    global INDEX, ALLOW_REMOTE
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=int(os.environ.get("USAGE_SAVER_PORT") or 8765))
     ap.add_argument("--projects", default=None, help="transcript root (default ~/.claude/projects)")
+    ap.add_argument("--allow-remote", action="store_true",
+                    help="permit a --host that other machines can reach; there is no login")
     a = ap.parse_args()
+    if not is_loopback(a.host):
+        if not a.allow_remote:
+            ap.error(f"--host {a.host!r} would let other machines read your transcripts; "
+                     "add --allow-remote if you mean that")
+        ALLOW_REMOTE = True
+        print("WARNING: no login. Anyone who can reach this port can read your transcripts.", file=sys.stderr)
     INDEX = TranscriptIndex(a.projects)
     t0 = time.time()
     INDEX.refresh(force=True)

@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 os.environ["USAGE_SAVER_PRICING"] = os.devnull  # never read a refreshed price file
+for name in ("USAGE_SAVER_NO_ROUTING", "USAGE_SAVER_NO_DASHBOARD"):
+    os.environ.pop(name, None)  # a contributor's own opt-out must not break the suite
 
 ROOT = Path(__file__).resolve().parent.parent / "plugin"
 sys.path.insert(0, str(ROOT / "hooks"))
@@ -67,6 +69,33 @@ class SessionRulesTests(unittest.TestCase):
         self.assertEqual(out["hookEventName"], "SessionStart")
         self.assertIn("usage-saver:test-runner", out["additionalContext"])
         self.assertLess(len(out["additionalContext"]), 10_000)
+
+
+class OptOutTests(unittest.TestCase):
+    def hook(self, script, env, stdin=""):
+        with mock.patch.dict(os.environ, env):
+            return run(script, stdin)
+
+    def test_routing_can_be_turned_off(self):
+        stdin = json.dumps({"tool_input": {"command": "pytest"}})
+        self.assertEqual(self.hook("route_noisy_bash.py", {"USAGE_SAVER_NO_ROUTING": "1"}, stdin).returncode, 0)
+        for value in ("", "0"):
+            self.assertEqual(self.hook("route_noisy_bash.py", {"USAGE_SAVER_NO_ROUTING": value}, stdin).returncode, 2)
+
+    def test_the_routing_rules_go_with_it_but_the_advisor_rule_stays(self):
+        p = self.hook("session_rules.py", {"USAGE_SAVER_NO_ROUTING": "1"})
+        rules = json.loads(p.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("Subagent Routing", rules)
+        self.assertNotIn("test-runner", rules)
+        self.assertTrue(rules.startswith("# Advisor"))
+
+    def test_the_dashboard_can_be_turned_off(self):
+        with mock.patch.dict(os.environ, {"USAGE_SAVER_NO_DASHBOARD": "1"}), \
+                mock.patch.object(ensure_dashboard, "listening") as listening, \
+                mock.patch.object(ensure_dashboard, "start") as start:
+            ensure_dashboard.main()
+        listening.assert_not_called()
+        start.assert_not_called()
 
 
 class EnsureDashboardTests(unittest.TestCase):
