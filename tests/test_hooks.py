@@ -114,6 +114,25 @@ class EnsureDashboardTests(unittest.TestCase):
             self.assertIsNone(self.message())
             self.assertFalse((self.cache / "announced").exists())
 
+    def test_a_slow_dashboard_cannot_outlast_the_hook_limit(self):
+        clock = [0.0]
+
+        def wait(seconds):
+            clock[0] += seconds
+
+        def slow_health(p, timeout=3):
+            wait(timeout)
+            return {}
+
+        with mock.patch.object(ensure_dashboard, "health", slow_health), \
+                mock.patch.object(ensure_dashboard.time, "sleep", wait), \
+                mock.patch.object(ensure_dashboard.time, "monotonic", lambda: clock[0]):
+            self.assertFalse(ensure_dashboard.wait_for_dashboard(8765, deadline=10.0))
+        self.assertLessEqual(clock[0], 10.0)
+        groups = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["SessionStart"]
+        limit = next(h["timeout"] for g in groups for h in g["hooks"] if h["args"][0].endswith("ensure_dashboard.py"))
+        self.assertLess(ensure_dashboard.BUDGET, limit)
+
     def test_an_unusable_marker_does_not_fail_the_session(self):
         (self.cache / "announced").mkdir()
         self.run_main(True, self.OURS)

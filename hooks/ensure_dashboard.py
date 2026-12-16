@@ -19,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST = "127.0.0.1"
+BUDGET = 10  # seconds after which the hook stops waiting; below its timeout in hooks.json
 
 
 def port() -> int:
@@ -31,10 +32,10 @@ def listening(p: int) -> bool:
         return s.connect_ex((HOST, p)) == 0
 
 
-def health(p: int) -> dict:
+def health(p: int, timeout: float = 3) -> dict:
     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # HTTP_PROXY must not see loopback
     try:
-        with direct.open(f"http://{HOST}:{p}/api/health?range=1h", timeout=3) as r:
+        with direct.open(f"http://{HOST}:{p}/api/health?range=1h", timeout=timeout) as r:
             return json.load(r)
     except (OSError, ValueError):
         return {}
@@ -70,16 +71,19 @@ def start(p: int, log) -> None:
                      stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
-def wait_for_dashboard(p: int) -> bool:
+def wait_for_dashboard(p: int, deadline: float) -> bool:
     for attempt in range(10):
         if attempt:
-            time.sleep(0.5)
-        if "dedup_messages" in health(p):
+            time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        if "dedup_messages" in health(p, min(3, left)):
             return True
     return False
 
 
-def announce(p: int, data: Path) -> None:
+def announce(p: int, data: Path, deadline: float) -> None:
     """Show the address unless this version already has, or nothing is serving it yet."""
     version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
     marker = data / "announced"
@@ -88,7 +92,7 @@ def announce(p: int, data: Path) -> None:
             return
     except OSError:
         pass
-    if not wait_for_dashboard(p):
+    if not wait_for_dashboard(p, deadline):
         return
     print(json.dumps({"systemMessage": f"usage-saver: dashboard at http://{HOST}:{p}/"}))
     try:
@@ -98,6 +102,7 @@ def announce(p: int, data: Path) -> None:
 
 
 def main() -> None:
+    deadline = time.monotonic() + BUDGET
     data = Path(os.environ.get("CLAUDE_PLUGIN_DATA") or Path(tempfile.gettempdir()) / "usage-saver")
     data.mkdir(parents=True, exist_ok=True)
     with open(data / "dashboard.log", "a") as log:
@@ -106,7 +111,7 @@ def main() -> None:
             running = health(p)
             if not outdated(running):
                 if "dedup_messages" in running:
-                    announce(p, data)
+                    announce(p, data, deadline)
                 else:
                     print(f"port {p} is taken or not answering; set USAGE_SAVER_PORT if it is not the dashboard",
                           file=log)
@@ -120,7 +125,7 @@ def main() -> None:
                     break
                 time.sleep(0.1)
         start(p, log)
-        announce(p, data)
+        announce(p, data, deadline)
 
 
 if __name__ == "__main__":
