@@ -183,3 +183,11 @@ class EndpointTests(unittest.TestCase):
 
     def test_unknown_post_path(self):
         self.assertEqual(self.post(path="/api/other")[0], 404)
+
+
+class TabDataTests(SavedFileCase):
+    def test_cost_tab_names_the_price_file_in_use(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server, "INDEX", TranscriptIndex(tmp)):
+            server._cache.clear()
+            self.assertEqual(server.run_collector("cost_savings", {})["pricing"]["file"], str(BUNDLED))
+            server._cache.clear()

@@ -69,6 +69,11 @@ separately: input, cache writes split by `usage.cache_creation.ephemeral_5m/1h_i
 output. It also covers the Haiku 5.5 tier above 100K prompt tokens, fast mode (`usage.speed`), the US routing
 multiplier (`usage.inference_geo`) and web search ($10 per 1k). Model ids match by longest prefix.
 
+**Refresh prices** (on the Cost & Savings tab) downloads Anthropic's pricing page and saves the rates to
+`~/.claude/usage-saver/pricing.json` (`USAGE_SAVER_PRICING` overrides the path), which survives plugin updates.
+The server uses that file unless the bundled `pricing.json` has a newer `_fetched` date; delete it to go back.
+The request is made only when you click.
+
 | Figure | Definition |
 |---|---|
 | Cost | `price(call)` summed |
@@ -119,6 +124,7 @@ collectors/
                              View: filtered read API  -> messages() (each priced) / tool_calls() / hook_runs() /
                              injections() / reported_costs() / thread_list()
   __init__.py                auto-discovers every module with collect(view, params) -> REGISTRY
+  _price_refresh.py          pricing page -> saved rates (helper, not a collector)
   _pricing.py                price(call[, model=, cache=]) from pricing.json (helper, not a collector)
   cost_savings.py, model_routing.py, tool_and_hooks.py, context_health.py, claude_mem.py   (tab order 5/10/20/30/40)
 pricing.json                 per-model rates, reloaded on change

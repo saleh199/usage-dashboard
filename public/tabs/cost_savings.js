@@ -3,6 +3,26 @@ const prettyModel = id => id.replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' 
   .replace(/^\w/, c => c.toUpperCase());
 const familyOf = id => (id.match(/opus|sonnet|haiku|fable/) || ['other'])[0];
 
+// Kept outside render(): every poll rebuilds the tab.
+let priceBusy = false, priceMsg = '';
+
+async function refreshPrices(UI) {
+  priceBusy = true; priceMsg = 'Refreshing…'; UI.rerender();
+  try {
+    const res = await fetch('/api/pricing/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await res.json();
+    if (!res.ok || r.error) throw new Error(r.error || res.statusText);
+    const show = v => v === null || v === undefined ? 'none' : typeof v === 'number' ? '$' + v : JSON.stringify(v);
+    const parts = r.changes.map(c => `${c.model} ${c.field} ${show(c.old)} → ${show(c.new)}`);
+    if (r.added.length) parts.push(`added ${r.added.join(', ')}`);
+    priceMsg = parts.length ? `${r.changes.length} changed: ${parts.join('; ')}` : 'Already up to date';
+    if (r.unlisted.length) priceMsg += `. Kept, no longer listed: ${r.unlisted.join(', ')}`;
+  } catch (e) {
+    priceMsg = 'Refresh failed: ' + e.message;
+  }
+  priceBusy = false; UI.rerender();
+}
+
 registerTab('cost_savings', {
   render(d, UI) {
     const s = d.summary, usd = UI.usd;
@@ -20,8 +40,10 @@ registerTab('cost_savings', {
     return [
       UI.el('div', { class: 'card', style: 'grid-column: span 12; padding: 8px 16px' },
         UI.el('span', { class: 'sub' }, `${d.pricing.billing}. Rates: `, UI.el('a', { href: d.pricing.source, target: '_blank',
-          style: 'color: var(--series-1)' }, 'Claude API pricing'), ` (fetched ${d.pricing.fetched}), editable in pricing.json.` +
-          (s.unpriced_calls ? ` ${s.unpriced_calls} calls on unpriced models: ${Object.keys(s.unpriced_models).join(', ')}.` : ''))),
+          style: 'color: var(--series-1)' }, 'Claude API pricing'), ` (fetched ${d.pricing.fetched}) from ${d.pricing.file}.` +
+          (s.unpriced_calls ? ` ${s.unpriced_calls} calls on unpriced models: ${Object.keys(s.unpriced_models).join(', ')}.` : '')), ' ',
+        UI.el('button', { ...(priceBusy ? { disabled: '' } : {}), onclick: () => refreshPrices(UI) }, 'Refresh prices'),
+        priceMsg ? UI.el('div', { class: 'sub' }, priceMsg) : null),
       UI.hero({
         key: 'cost', label: d.pricing.billing.startsWith('subscription') ? 'Cost · API-equivalent' : 'Cost', value: s.cost || 0, fmt: usd,
         say: UI.say(`Spent over ${UI.rangeText()} in `, [UI.fmt(s.calls)], ' calls. ',

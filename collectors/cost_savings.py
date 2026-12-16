@@ -33,7 +33,7 @@ from __future__ import annotations
 import time
 from collections import Counter, defaultdict
 
-from ._pricing import price, rates_for, table, unit_rates
+from ._pricing import active_file, price, rates_for, table, unit_rates
 from .claude_mem import OBSERVER_PATH, injected_context, observer_calls
 from .transcript_index import prompt_leg
 from .transcript_index import est_tokens
@@ -352,6 +352,7 @@ def collect(view, params):
     cache_tok = {k: sum(v[k] for v in by_model.values()) for k in CACHE_TOKENS}
     data = {
         "pricing": {"source": t.get("_source"), "fetched": t.get("_fetched"),
+                    "file": str(active_file()),
                     "billing": "subscription login: API-equivalent cost, not billed per token"
                     if creds and set(creds) == {"login"} else "API list price (your contract may differ)"},
         "summary": {

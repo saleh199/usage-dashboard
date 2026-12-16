@@ -79,7 +79,8 @@ Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → 
 
 ## Cost and estimates
 
-- `collectors/_pricing.py` prices one deduplicated call from `pricing.json`. It handles the 5m/1h TTL split
+- `collectors/_pricing.py` prices one deduplicated call from `pricing.json`, or from the file `_price_refresh.py`
+  saved (`~/.claude/usage-saver/pricing.json`) when its `_fetched` is at least as new. It handles the 5m/1h TTL split
   (`default_cache_write_ttl` if missing), the Haiku 5.5 >100K-prompt tier, fast mode, `inference_geo`, web search,
   and longest-prefix model-id matching. `price(m, model=X)` and `price(m, cache=False)` are the counterfactuals
   behind the savings figures. `tests/test_cost.py` pins the exact match with a real Claude Code `costUSD`. Keep
