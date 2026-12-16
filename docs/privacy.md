@@ -15,7 +15,7 @@ The dashboard runs on your machine. It has no account and no telemetry, and it s
 
 ## Network
 
-- The server listens on `127.0.0.1` only. There is no login, so anyone you give access to with `--allow-remote`, and
+- By default the server listens on `127.0.0.1` only. There is no login, so anyone you give access to with `--allow-remote`, and
   any other user on the same machine, can read what it shows.
 - **Refresh prices** downloads Anthropic's public pricing page. The request carries no data of yours.
 - At session start the plugin installs [claude-mem](https://github.com/thedotmack/claude-mem) from GitHub if it is
