@@ -20,6 +20,10 @@ This repo is also the `usage-saver` Claude Code plugin. It needs `python3` 3.9 o
 - a PreToolUse hook that sends log reading and test runs to those agents
 - the routing rules, added to each session by a SessionStart hook
 - this dashboard, started at session start on port 8765 (`USAGE_SAVER_PORT` changes it) if nothing is listening
+- a SessionStart check that requires [claude-mem](https://github.com/thedotmack/claude-mem): if it's missing, the
+  check installs it (from `thedotmack/claude-mem`, at user scope) and says so; if it's disabled, it only warns
+
+claude-mem records your sessions and makes its own model calls, which count against your usage.
 
 ```
 claude plugin marketplace add https://github.com/saleh199/usage-dashboard.git

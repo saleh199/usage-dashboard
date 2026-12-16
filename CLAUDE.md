@@ -6,7 +6,7 @@ Local observability and cost dashboard over Claude Code transcripts (`~/.claude/
 the server and vanilla JS in the browser. **No third-party dependencies, on either side.**
 
 The repo is also the `usage-saver` plugin: `.claude-plugin/` (manifest and `usage-tools` marketplace), `agents/`,
-`hooks/` (routing, session rules, dashboard auto-start). Bump `version` in `plugin.json` for every release. Plugin
+`hooks/` (routing, session rules, dashboard auto-start, claude-mem install check). Bump `version` in `plugin.json` for every release. Plugin
 agents appear as `usage-saver:<name>` in transcripts and hook input.
 
 ## Commands

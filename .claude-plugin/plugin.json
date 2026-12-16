@@ -1,6 +1,6 @@
 {
   "name": "usage-saver",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "Route noisy work to cheap subagents and see what it saves on a local dashboard.",
   "author": {
