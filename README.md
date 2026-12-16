@@ -22,7 +22,7 @@ This repo is also the `usage-saver` Claude Code plugin. It needs `python3` 3.9 o
 - this dashboard, started at session start on port 8765 (`USAGE_SAVER_PORT` changes it) if nothing is listening
 
 ```
-claude plugin marketplace add <git URL or path of this repo>
+claude plugin marketplace add https://github.com/saleh199/usage-dashboard.git
 claude plugin install usage-saver@usage-tools
 ```
 
@@ -31,7 +31,7 @@ models itself. The advisor is optional and depends on your plan.
 
 ```json
 {
-  "extraKnownMarketplaces": {"usage-tools": {"source": {"source": "git", "url": "<git URL of this repo>"}}},
+  "extraKnownMarketplaces": {"usage-tools": {"source": {"source": "git", "url": "https://github.com/saleh199/usage-dashboard.git"}}},
   "enabledPlugins": {"usage-saver@usage-tools": true},
   "model": "sonnet",
   "advisorModel": "opus"
