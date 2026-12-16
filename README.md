@@ -14,7 +14,17 @@ Data stays on your machine: the server binds to `127.0.0.1` and only reads files
 
 ## Install as a plugin (macOS and Linux)
 
-This repo is also the `usage-saver` Claude Code plugin. It needs `python3` 3.9 or later on `PATH`. It adds:
+This repo is also the `usage-saver` Claude Code plugin. You need `python3` 3.9 or later on `PATH`. Then run:
+
+```
+claude plugin marketplace add https://github.com/saleh199/usage-dashboard.git
+claude plugin install usage-saver@usage-tools
+```
+
+Restart Claude Code once after your first session, so that claude-mem loads. No settings need editing. The first
+session after an install or update shows the dashboard's address.
+
+It adds:
 
 - four subagents, `usage-saver:code-explorer`, `log-triager`, `test-runner` (Haiku) and `diff-reviewer` (Sonnet)
 - a PreToolUse hook that sends log reading and test runs to those agents
@@ -24,11 +34,6 @@ This repo is also the `usage-saver` Claude Code plugin. It needs `python3` 3.9 o
   check installs it (from `thedotmack/claude-mem`, at user scope) and says so; if it's disabled, it only warns
 
 claude-mem records your sessions and makes its own model calls, which count against your usage.
-
-```
-claude plugin marketplace add https://github.com/saleh199/usage-dashboard.git
-claude plugin install usage-saver@usage-tools
-```
 
 To set it up for a team project, commit this to the project's `.claude/settings.json`. A plugin cannot set the
 models itself. The advisor is optional and depends on your plan.
