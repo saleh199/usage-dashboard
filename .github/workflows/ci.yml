@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Not ubuntu-latest: Ubuntu 26.04 has no Python 3.9 build for setup-python.
+        os: [ubuntu-24.04, macos-latest]
         # 3.9 is the minimum the README promises; 3.x is the newest release.
         python: ["3.9", "3.x"]
     steps:
