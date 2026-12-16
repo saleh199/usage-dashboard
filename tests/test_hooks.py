@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -80,9 +82,41 @@ class EnsureDashboardTests(unittest.TestCase):
         with mock.patch.object(ensure_dashboard, "listening", return_value=listening), \
                 mock.patch.object(ensure_dashboard, "health", return_value=health), \
                 mock.patch.object(ensure_dashboard, "start") as start, \
-                mock.patch.object(ensure_dashboard.os, "kill") as kill:
+                mock.patch.object(ensure_dashboard.os, "kill") as kill, \
+                mock.patch.object(ensure_dashboard.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
             ensure_dashboard.main()
+        self.out = out.getvalue()
         return start, kill
+
+    OURS = {"dedup_messages": 1, "pid": 1, "app_dir": "/somewhere/else", "version": "0.0.1"}
+
+    def message(self):
+        return json.loads(self.out)["systemMessage"] if self.out else None
+
+    def test_announces_once_per_version(self):
+        self.run_main(True, self.OURS)
+        self.assertEqual(self.message(), "usage-saver: dashboard at http://127.0.0.1:8765/")
+        self.run_main(True, self.OURS)
+        self.assertIsNone(self.message())
+        (self.cache / "announced").write_text("0.0.0")
+        self.run_main(True, self.OURS)
+        self.assertIsNotNone(self.message())
+
+    def test_announces_a_server_it_just_started_on_the_configured_port(self):
+        with mock.patch.dict(os.environ, {"USAGE_SAVER_PORT": "9100"}):
+            self.run_main(False, self.OURS)
+        self.assertIn("http://127.0.0.1:9100/", self.message())
+
+    def test_silent_and_unmarked_when_the_dashboard_is_not_serving(self):
+        for listening in (True, False):
+            self.run_main(listening, {})
+            self.assertIsNone(self.message())
+            self.assertFalse((self.cache / "announced").exists())
+
+    def test_an_unusable_marker_does_not_fail_the_session(self):
+        (self.cache / "announced").mkdir()
+        self.run_main(True, self.OURS)
 
     def test_starts_when_the_port_is_free(self):
         start, kill = self.run_main(False, {})

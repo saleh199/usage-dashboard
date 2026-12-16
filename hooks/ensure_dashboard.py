@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""SessionStart: start the dashboard if nothing serves its port. Prints nothing and never fails the session.
+"""SessionStart: start the dashboard if nothing serves its port, and never fail the session.
+
+Its only output is the dashboard's address, shown once per installed plugin version.
 
 A server started by an older version of this plugin is replaced. Any other holder of the port, including a
 copy run from a git checkout, is left alone.
@@ -68,6 +70,33 @@ def start(p: int, log) -> None:
                      stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
+def wait_for_dashboard(p: int) -> bool:
+    for attempt in range(10):
+        if attempt:
+            time.sleep(0.5)
+        if "dedup_messages" in health(p):
+            return True
+    return False
+
+
+def announce(p: int, data: Path) -> None:
+    """Show the address unless this version already has, or nothing is serving it yet."""
+    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    marker = data / "announced"
+    try:
+        if marker.read_text() == version:
+            return
+    except OSError:
+        pass
+    if not wait_for_dashboard(p):
+        return
+    print(json.dumps({"systemMessage": f"usage-saver: dashboard at http://{HOST}:{p}/"}))
+    try:
+        marker.write_text(version)
+    except OSError:
+        pass  # it will be shown again next session
+
+
 def main() -> None:
     data = Path(os.environ.get("CLAUDE_PLUGIN_DATA") or Path(tempfile.gettempdir()) / "usage-saver")
     data.mkdir(parents=True, exist_ok=True)
@@ -76,7 +105,9 @@ def main() -> None:
         if listening(p):
             running = health(p)
             if not outdated(running):
-                if "dedup_messages" not in running:
+                if "dedup_messages" in running:
+                    announce(p, data)
+                else:
                     print(f"port {p} is taken or not answering; set USAGE_SAVER_PORT if it is not the dashboard",
                           file=log)
                 return
@@ -89,6 +120,7 @@ def main() -> None:
                     break
                 time.sleep(0.1)
         start(p, log)
+        announce(p, data)
 
 
 if __name__ == "__main__":
