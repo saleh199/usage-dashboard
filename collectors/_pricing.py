@@ -30,6 +30,28 @@ def _mtime(path: Path):
         return None
 
 
+RATES = ("input", "cache_write_5m", "cache_write_1h", "cache_read", "output")
+
+
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and v > 0
+
+
+def _usable(t) -> bool:
+    """Whether every value price() reads is there with the right type: a saved file may be hand-edited."""
+    try:
+        for r in t["models"].values():
+            tier = r.get("long_context")
+            if tier is not None and not all(_number(tier[k]) for k in ("threshold", *RATES)):
+                return False
+            if not all(_number(r[k]) for k in RATES) or not _number(r.get("fast_multiplier", 1)):
+                return False
+        return (isinstance(t["_fetched"], str) and _number(t.get("web_search_per_1k", 1))
+                and all(_number(v) for v in t.get("inference_geo_multipliers", {}).values()))
+    except (LookupError, TypeError, AttributeError):
+        return False
+
+
 def _load() -> None:
     """The saved file wins when its _fetched date is at least the bundled one's; a broken one is ignored."""
     saved = override_path()
@@ -39,9 +61,9 @@ def _load() -> None:
     data, file = json.loads(PRICING_FILE.read_text()), PRICING_FILE
     try:
         own = json.loads(saved.read_text())
-        if isinstance(own["models"], dict) and own["_fetched"] >= data.get("_fetched", ""):
+        if _usable(own) and own["_fetched"] >= data.get("_fetched", ""):
             data, file = own, saved
-    except (OSError, ValueError, LookupError, TypeError):
+    except (OSError, ValueError):
         pass
     _state.update(key=key, data=data, file=file)
 

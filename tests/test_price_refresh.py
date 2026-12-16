@@ -63,6 +63,27 @@ class ActiveFileTests(SavedFileCase):
             self.save("x", text)
             self.assertEqual(self.output_rate(), 20, text)
 
+    def test_saved_file_with_bad_values_falls_back(self):
+        def opus(d):
+            return d["models"]["claude-opus-5-5"]
+        edits = {
+            "missing rate": lambda d: opus(d).pop("output"),
+            "text rate": lambda d: opus(d).update(input="4"),
+            "zero rate": lambda d: opus(d).update(input=0),
+            "null model": lambda d: d["models"].update({"claude-opus-5-5": None}),
+            "text fast multiplier": lambda d: opus(d).update(fast_multiplier="2"),
+            "tier without threshold": lambda d: d["models"]["claude-haiku-5-5"]["long_context"].pop("threshold"),
+            "geo multipliers list": lambda d: d.update(inference_geo_multipliers=[1.1]),
+            "text web search price": lambda d: d.update(web_search_per_1k="10"),
+        }
+        for name, edit in edits.items():
+            data = json.loads(BUNDLED.read_text())
+            data["_fetched"] = "2999-01-01"
+            edit(data)
+            self.save("x", json.dumps(data))
+            os.utime(self.saved, ns=(len(name), len(name) + hash(name) % 10**9))  # force a reload
+            self.assertEqual(_pricing.active_file(), BUNDLED, name)
+
 
 class ParseTests(unittest.TestCase):
     def test_reproduces_bundled_rates(self):
