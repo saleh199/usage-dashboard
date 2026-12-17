@@ -69,7 +69,7 @@ def main():
 
     print("2/3. Agent routing (definition vs observed):")
     for ag in mr["agents"]:
-        if not ag["defined"]:
+        if not ag["defined"] or (ag["agent_type"] == "usage-saver:advisor" and not ag["runs"]):  # only when consulted
             continue
         check(f"{ag['agent_type']}: ran ({ag['runs']} run(s), {ag['calls']} calls)", ag["runs"] >= 1)
         check(f"{ag['agent_type']}: model {ag['expected_model']} == observed {ag['observed_models']}",

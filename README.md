@@ -45,6 +45,8 @@ The `usage-saver` plugin adds:
 
 - the dashboard, started at session start
 - four cheaper subagents for code search, logs, tests and diff review, plus a hook and rules that send that work to them
+- an `advisor` subagent: an Opus second opinion for a cheaper main model, given a short digest of the session by a
+  hook. The built-in advisor re-reads the whole conversation on every call, so turn it off with `/advisor off`
 - [claude-mem](https://github.com/thedotmack/claude-mem): **installed for you if it's missing**. It records your
   sessions and makes its own model calls, which count against your usage.
 

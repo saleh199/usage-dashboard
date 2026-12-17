@@ -40,6 +40,27 @@ def advisor_usage():
     return u
 
 
+class AdvisorAgentTests(unittest.TestCase):
+    """usage-saver:advisor is a consultation, not work moved off the main thread."""
+
+    def test_it_costs_money_but_claims_no_savings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp) / "-tmp-proj" / SID
+            write(session.with_suffix(".jsonl"), [
+                assistant("msg_m", 10, "claude-sonnet-5-5", [{"type": "text", "text": "a"}], usage(2, 0, 100, 10))])
+            run = session / "subagents" / "agent-adv.jsonl"
+            write(run, [assistant("msg_s", 20, "claude-opus-5-5", [{"type": "text", "text": "b"}],
+                                  usage(2, 9000, 0, 500))])
+            run.with_suffix(".meta.json").write_text(json.dumps({"agentType": "usage-saver:advisor"}))
+            ix = TranscriptIndex(Path(tmp), min_refresh_interval=0)
+            ix.refresh(force=True)
+            out = REGISTRY["cost_savings"]["collect"](ix.view(), {})
+        row = next(a for a in out["by_agent"] if a["agent_type"] == "usage-saver:advisor")
+        self.assertGreater(row["cost"], 0)
+        self.assertEqual((row["routing_savings"], row["isolation_savings_est"]), (0, 0))
+        self.assertEqual(out["isolation_runs"], [])
+
+
 class AdvisorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

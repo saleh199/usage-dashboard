@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0 - 2026-12-17
+
+- New `usage-saver:advisor` subagent: an Opus second opinion that reads a digest of the session (about 15K tokens at
+  most) in place of the whole conversation. Sessions not on Opus are told to use it; run `/advisor off` as well.
+- It counts toward cost, but claims no routing or context-isolation savings.
+
 ## 0.5.2 - 2026-12-17
 
 - The plugin's agents are told not to call the advisor, which re-reads the whole conversation on a costly model.

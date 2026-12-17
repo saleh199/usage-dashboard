@@ -48,6 +48,9 @@ def _r(x, n=4):
     return round(x, n) if x is not None else None
 
 
+CONSULTANT = "usage-saver:advisor"  # a second opinion, not offloaded work: it claims no savings
+
+
 def _main_model(fs):
     c = Counter(m["model"] for m in fs.messages.values() if rates_for(m["model"]))
     return c.most_common(1)[0][0] if c else None
@@ -293,7 +296,7 @@ def collect(view, params):
             a["calls"] += 1
             a["cost"] += c["total"]
             a["models"].add(m["family"])
-            mm = main_model.get(m["session_id"])
+            mm = None if m["agent_type"] == CONSULTANT else main_model.get(m["session_id"])
             on_main = price(m, model=mm)["total"] if mm else c["total"]
             a["on_main"] += on_main
             a["routing_savings"] += on_main - c["total"]
@@ -304,7 +307,7 @@ def collect(view, params):
     isolation_total = 0.0
     runs = []
     for fs, ctx in threads:
-        if not ctx["is_subagent"]:
+        if not ctx["is_subagent"] or ctx["agent_type"] == CONSULTANT:
             continue
         in_range = [m for m in fs.messages.values() if m["ts"] >= view.since]
         mfs = main_fs.get(ctx["session_id"])

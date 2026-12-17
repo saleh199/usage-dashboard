@@ -39,7 +39,8 @@ For questions about how code spans files, run `graphify query "<question>"` firs
 
 Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → collector → JSON → tab renderer**.
 
-- `collectors/transcript_index.py` is the only code that parses JSONL. `FileState` holds one transcript file (main
+- `collectors/transcript_index.py` is the only code that parses JSONL (one exception: `hooks/advisor_digest.py` reads
+  message text for the `usage-saver:advisor` subagent, which the index does not keep). `FileState` holds one transcript file (main
   thread or one subagent run) and reads appended bytes incrementally (byte offset + head-bytes check for rewrites;
   partial trailing lines are left for the next pass; malformed lines are counted in `bad_lines`, never raised).
   `View` applies the shared filters (`range`, `project`, `model`, `session`) and exposes `messages()`,
