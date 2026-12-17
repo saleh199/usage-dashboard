@@ -152,6 +152,9 @@ class AdvisorTests(unittest.TestCase):
         self.assertGreater(advisor, 0)
         self.assertAlmostEqual(row["advisor_cost"], advisor, places=4)  # shown beside the run cost, not inside it
         self.assertAlmostEqual(agent["advisor_cost"], advisor, places=4)
+        opus = REGISTRY["model_routing"]["collect"](self.ix.view(model="opus"), {})  # only the advisor run is left
+        row = next(a for a in opus["agents"] if a["agent_type"] == "code-explorer")
+        self.assertEqual((row["calls"], row["status"] != "unused"), (0, True))
 
     def test_reconciliation_counts_advisor_cost(self):
         write(self.main, [{"type": "cost-state", "startTime": 1, "totalCostUSD": 1.0, "modelUsage": {}}])

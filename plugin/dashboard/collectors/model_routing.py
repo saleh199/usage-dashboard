@@ -116,7 +116,7 @@ def collect(view, params):
         d = defs.get(name) or bundled.get(name, {})
         expected = d.get("family")
         observed = sorted(a["families"])
-        if not a["calls"]:
+        if not a["calls"] and not advisor.get(name):
             status = "unused"
         elif expected is None:
             status = "inherit"

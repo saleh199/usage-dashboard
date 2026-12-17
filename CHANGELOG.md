@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2 - 2026-12-17
+
+- The plugin's agents are told not to call the advisor, which re-reads the whole conversation on a costly model.
+- Cost & Savings and Model Routing show advisor calls made inside subagent runs in their own column.
+- The routing hook now blocks `python -m unittest` without `-q`, and catches log and test commands on later lines
+  of a multi-line command. Commands quoted inside a file being written are no longer blocked.
+
 ## 0.5.1 - 2026-12-17
 
 - The dashboard refuses requests that name an unknown host, which blocks DNS rebinding.

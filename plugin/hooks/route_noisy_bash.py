@@ -14,28 +14,34 @@ cmd = data.get("tool_input", {}).get("command", "")
 # Plugin agents arrive as "usage-saver:test-runner", so compare the part after the last ":".
 agent = (data.get("agent_type") or "").rsplit(":", 1)[-1]
 
-HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(\\?)(['\"]?)([A-Za-z_][\w.-]*)\3")
 RUNS_A_SHELL = re.compile(r"(?:^|[\s;&|/])(?:bash|sh|zsh|dash|ksh|ssh)(?=\s|$|<)")
 
 
 def without_heredoc_data(cmd):
     """Drop heredoc bodies that are only data (a file being written, a script for python), so a command quoted
-    in them is not mistaken for one being run. Bodies fed to a shell stay. So does anything after a "<<" that
-    has no closing line, such as a shift in arithmetic."""
+    in them is not mistaken for one being run. Bodies fed to a shell stay, and so do bodies with an unquoted
+    delimiter that hold a "$(", which the shell runs. So does anything after a "<<" that has no closing line, such as a shift in arithmetic."""
     lines, kept, i = cmd.split("\n"), [], 0
     while i < len(lines):
         line = lines[i]
         kept.append(line)
         i += 1
-        if RUNS_A_SHELL.search(line):
+        start = i - 1
+        while start and lines[start - 1].endswith("\\"):
+            start -= 1
+        if RUNS_A_SHELL.search(" ".join(lines[start:i])):
             continue
         for match in HEREDOC.finditer(line):
-            dash, word = match.group(1), match.group(3)
+            dash, word = match.group(1), match.group(4)
+            expands = not (match.group(2) or match.group(3))
             # Only "<<-" lets the closing line be indented, and only with tabs.
             end = next((j for j in range(i, len(lines))
                         if (lines[j].lstrip("\t") if dash else lines[j]) == word), None)
             if end is None:
                 break
+            if expands and any("$(" in body for body in lines[i:end]):
+                kept.extend(lines[i:end])
             kept.append(lines[end])
             i = end + 1
     return "\n".join(kept)
