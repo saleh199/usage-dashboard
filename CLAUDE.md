@@ -34,6 +34,9 @@ python3 plugin/dashboard/verify_routing.py --session <id>   # E2E check of hook 
 
 ## Architecture
 
+For questions about how code spans files, run `graphify query "<question>"` first when `graphify-out/graph.json` exists
+(local, gitignored, not auto-refreshed: trust the source over the graph, and rebuild with `/graphify` after moving files).
+
 Data flows one way: **transcripts → `TranscriptIndex` → filtered `View` → collector → JSON → tab renderer**.
 
 - `collectors/transcript_index.py` is the only code that parses JSONL. `FileState` holds one transcript file (main
