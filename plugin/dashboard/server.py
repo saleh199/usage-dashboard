@@ -22,6 +22,7 @@ import json
 import mimetypes
 import os
 import socket
+import socketserver
 import sys
 import time
 import traceback
@@ -110,6 +111,13 @@ def filters_payload(q):
             s["last_ts"] = max(s["last_ts"], m["ts"])
         return {"ranges": list(RANGES), "projects": sorted(projects), "models": sorted(models),
                 "sessions": sorted(sessions.values(), key=lambda s: -s["last_ts"])[:50]}
+
+
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        """HTTPServer also reverse-resolves the address for a name nothing here reads: slow DNS would stall startup."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -224,7 +232,7 @@ def main():
     print(f"Indexed {len(INDEX.files)} transcript files in {time.time() - t0:.2f}s from {INDEX.root}")
     print(f"Collectors: {', '.join(REGISTRY)}")
     print(f"Dashboard: http://{a.host}:{a.port}/")
-    ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
+    Server((a.host, a.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

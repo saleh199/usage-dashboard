@@ -6,7 +6,6 @@ import sys
 import tempfile
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -24,7 +23,7 @@ class HostHeaderTests(unittest.TestCase):
         p = mock.patch.object(server, "INDEX", TranscriptIndex(tmp.name))
         p.start()
         self.addCleanup(p.stop)
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.httpd = server.Server(("127.0.0.1", 0), server.Handler)
         self.addCleanup(self.httpd.server_close)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.addCleanup(self.httpd.shutdown)
@@ -58,6 +57,12 @@ class HostHeaderTests(unittest.TestCase):
 
 
 class BindTests(unittest.TestCase):
+    def test_starting_looks_up_no_hostname(self):
+        with mock.patch.object(server.socket, "getfqdn", side_effect=AssertionError("reverse DNS lookup")):
+            httpd = server.Server(("127.0.0.1", 0), server.Handler)
+        self.addCleanup(httpd.server_close)
+        self.assertEqual(httpd.server_port, httpd.server_address[1])
+
     def test_a_network_address_needs_the_flag(self):
         for host in ("0.0.0.0", "192.168.1.5", "", "my-laptop.lan"):
             with mock.patch.object(sys, "argv", ["server.py", "--host", host]), \
