@@ -35,7 +35,7 @@ registerTab('model_routing', {
       UI.card('Subagent routing', 'Each run vs the model its definition asked for at launch; “Defined model” is today’s', UI.table(d.agents, [
         ['agent_type', 'Agent'], ['status', 'Status', { fmt: UI.badge }], ['expected_model', 'Defined model'],
         ['observed_models', 'Observed', { fmt: v => v.join(', ') || '–' }], ['runs', 'Runs', { num: true }],
-        ['calls', 'Calls', { num: true }], ['total', 'Tokens', { num: true }], ['cost', 'Cost', { num: true, fmt: UI.usd }],
+        ['calls', 'Calls', { num: true }], ['total', 'Tokens', { num: true }], ['cost', 'Cost', { num: true, fmt: UI.usd }], ['advisor_cost', 'Advisor (extra)', { num: true, fmt: UI.usd }],
         ['cache_hit_pct', 'Cache hit', { num: true, fmt: UI.pct }],
         ['defined', 'Has definition', { fmt: v => v ? 'yes' : 'no (built-in)' }]])),
       UI.card('Recent subagent runs', 'Linked to parent session via <session>/subagents/agent-<id>.jsonl', UI.table(d.recent_runs, [

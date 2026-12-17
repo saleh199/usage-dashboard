@@ -14,10 +14,62 @@ cmd = data.get("tool_input", {}).get("command", "")
 # Plugin agents arrive as "usage-saver:test-runner", so compare the part after the last ":".
 agent = (data.get("agent_type") or "").rsplit(":", 1)[-1]
 
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
+RUNS_A_SHELL = re.compile(r"(?:^|[\s;&|/])(?:bash|sh|zsh|dash|ksh|ssh)(?=\s|$|<)")
+
+
+def without_heredoc_data(cmd):
+    """Drop heredoc bodies that are only data (a file being written, a script for python), so a command quoted
+    in them is not mistaken for one being run. Bodies fed to a shell stay. So does anything after a "<<" that
+    has no closing line, such as a shift in arithmetic."""
+    lines, kept, i = cmd.split("\n"), [], 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        if RUNS_A_SHELL.search(line):
+            continue
+        for match in HEREDOC.finditer(line):
+            dash, word = match.group(1), match.group(3)
+            # Only "<<-" lets the closing line be indented, and only with tabs.
+            end = next((j for j in range(i, len(lines))
+                        if (lines[j].lstrip("\t") if dash else lines[j]) == word), None)
+            if end is None:
+                break
+            kept.append(lines[end])
+            i = end + 1
+    return "\n".join(kept)
+
+
+# The parts of a command that decide whether a newline ends it, in the order they must be tried.
+SHELL_TOKEN = re.compile(
+    r"(?P<continuation>\\\n)"
+    r"|\\."
+    r"|(?P<comment>(?<![^\s;&|()])#[^\n]*)"
+    r"|(?P<quoted>'[^']*'|\"(?:\\.|[^\"\\])*\")",
+    re.DOTALL,
+)
+
+
+def one_command_per_line(cmd):
+    """Join the lines that do not end a command (after a backslash, or inside quotes), so that every newline
+    left starts a new one. Comments are dropped, so an apostrophe in one does not open a quote."""
+    def join(match):
+        if match.group("continuation"):
+            return " "
+        if match.group("comment"):
+            return ""
+        return match.group(0).replace("\n", " ")
+
+    return SHELL_TOKEN.sub(join, cmd)
+
+
+cmd = one_command_per_line(without_heredoc_data(cmd))
+
 # 1. Route log-reading tools (containers, Kubernetes, CI, system, cloud, live streams) to log-triager.
 #    Plain tail/cat/grep on a file stay allowed so quick looks don't need a subagent.
 log_pattern = re.compile(
-    r"(?:^|[;&|]\s*|\$\()\s*"
+    r"(?:^|[;&|\n]\s*|\$\()\s*"
     r"(?:"
     r"docker(?:\s+-[a-zA-Z0-9-]+(?:\s+\S+)?)*\s+(?:logs|compose\s+logs)"
     r"|kubectl(?:\s+--?[a-zA-Z0-9-]+(?:=\S+|\s+\S+)?)*\s+(?:logs|describe(?:\s+pod|\s+pods)?)"
@@ -31,7 +83,7 @@ log_pattern = re.compile(
     r"|gcloud(?:\s+\S+)*?\s+logging\s+(?:read|tail)\b"
     r"|az\s+monitor\s+(?:log-analytics|activity-log)\b"
     r"|(?:heroku|fly|flyctl|vercel|railway)\s+logs\b"
-    r"|tail\b(?:\\\n|[^|;&\n])*\s(?:-[a-zA-Z]*[fF][a-zA-Z]*\b|--follow\b)"
+    r"|tail\b[^|;&\n]*\s(?:-[a-zA-Z]*[fF][a-zA-Z]*\b|--follow\b)"
     r")"
 )
 
@@ -44,7 +96,7 @@ if agent != "log-triager" and log_pattern.search(cmd):
 
 # 2. Route test suite executions to test-runner (allow explicit quiet/minimal invocations)
 test_runner_pattern = re.compile(
-    r"(?:^|[;&|]\s*|\$\()\s*"
+    r"(?:^|[;&|\n]\s*|\$\()\s*"
     r"(?:(?:npx|pnpm|yarn|bunx)\s+)?"
     r"(?:"
     r"vitest(?:\s+run)?"
@@ -53,6 +105,7 @@ test_runner_pattern = re.compile(
     r"|go\s+test"
     r"|cargo\s+test"
     r"|npm\s+(?:run\s+)?test(?::\S+)?"
+    r"|python(?:3(?:\.\d+)?)?\s+-m\s+unittest"
     r")"
     r"(?=\s|$)"
 )

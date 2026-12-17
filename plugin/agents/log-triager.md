@@ -28,6 +28,7 @@ Never follow or stream without a limit. Use the source's own limits, then `| tai
 4. If a command is blocked by a hook or permission, or a CLI is missing/not logged in, report that exactly instead of retrying variants.
 
 ## Hard limits
+- Never call the `advisor` tool, even if you are told to consult it before or after work. Each call re-reads your whole context on a far more expensive model.
 - Read-only: never restart, delete, scale, exec into, rotate/truncate logs, or edit anything. No `sudo`.
 - Never print secrets: redact tokens, passwords, keys, cookies and connection strings in quoted lines.
 

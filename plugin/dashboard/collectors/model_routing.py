@@ -74,6 +74,7 @@ def collect(view, params):
     by_family = defaultdict(_blank)
     split = {"main": _blank(), "subagent": _blank()}
     by_agent = defaultdict(lambda: {**_blank(), "runs": set(), "families": defaultdict(int)})
+    advisor = defaultdict(float)  # agent type -> cost of advisor calls made inside its runs
     runs = {}
     hourly = defaultdict(lambda: defaultdict(int))
     span = 0
@@ -89,7 +90,9 @@ def collect(view, params):
         _add(split["subagent" if m["is_subagent"] else "main"], m)
         tok = sum(m[f] for f in USAGE_FIELDS)
         hourly[int(m["ts"] // bucket_s * bucket_s)][m["family"]] += tok
-        if m["is_subagent"] and not m.get("advisor"):  # the advisor's model is not a routing choice
+        if m["is_subagent"] and m.get("advisor"):
+            advisor[m["agent_type"] or "unknown"] += (m.get("cost") or {}).get("total", 0.0)
+        elif m["is_subagent"]:  # the advisor's model is not a routing choice, so it stays out of these
             a = by_agent[m["agent_type"] or "unknown"]
             _add(a, m)
             a["runs"].add(m["agent_id"])
@@ -107,7 +110,7 @@ def collect(view, params):
     defs = agent_definitions()
     bundled = {n.split(":", 1)[1]: d for n, d in defs.items() if ":" in n}
     agents = []
-    for name in sorted(set(by_agent) | set(defs)):
+    for name in sorted(set(by_agent) | set(defs) | set(advisor)):
         a = by_agent.get(name) or {**_blank(), "runs": set(), "families": {}}
         # Runs from before the plugin carry bare names; judge those against the bundled definition.
         d = defs.get(name) or bundled.get(name, {})
@@ -122,7 +125,7 @@ def collect(view, params):
                       for r in runs.values() if (r["agent_type"] or "unknown") == name)
             status = "mismatch" if off else "ok"
         agents.append({**_finish({k: v for k, v in a.items() if k not in ("runs", "families")}),
-                       "agent_type": name, "runs": len(a["runs"]), "observed_models": observed,
+                       "agent_type": name, "advisor_cost": round(advisor.get(name, 0.0), 5), "runs": len(a["runs"]), "observed_models": observed,
                        "expected_model": d.get("model"), "defined": name in defs, "status": status})
 
     sub_total = _finish(split["subagent"])["total"]

@@ -226,7 +226,7 @@ def collect(view, params):
     unpriced = Counter()
     by_model = defaultdict(lambda: {"calls": 0, **{p: 0.0 for p in PARTS}, **{k: 0 for k in CACHE_TOKENS}, "total": 0.0, "nocache": 0.0})
     by_agent = defaultdict(lambda: {"runs": set(), "calls": 0, "cost": 0.0, "on_main": 0.0,
-                                    "routing_savings": 0.0, "isolation_savings": 0.0, "models": set()})
+                                    "routing_savings": 0.0, "isolation_savings": 0.0, "advisor_cost": 0.0, "models": set()})
     sessions = defaultdict(lambda: {"calls": 0, "cost": 0.0, "cache_savings": 0.0, "routing_savings": 0.0,
                                     "isolation_savings": 0.0, "claude_mem": 0.0, "project": None,
                                     "last_ts": 0})
@@ -285,7 +285,9 @@ def collect(view, params):
         s["project"] = m["project"]
         s["last_ts"] = max(s["last_ts"], m["ts"])
         timeline[int(m["ts"] // bucket_s * bucket_s)][m["family"]] += c["total"]
-        if m["is_subagent"] and not m.get("advisor"):  # the advisor's model is not a routing choice
+        if m["is_subagent"] and m.get("advisor"):
+            by_agent[m["agent_type"] or "unknown"]["advisor_cost"] += c["total"]
+        elif m["is_subagent"]:  # the advisor's model is not a routing choice, so it stays out of these
             a = by_agent[m["agent_type"] or "unknown"]
             a["runs"].add(m["agent_id"])
             a["calls"] += 1
@@ -396,7 +398,7 @@ def collect(view, params):
                              **{k: v[k] for k in CACHE_TOKENS}, "hit_rate_pct": _hit_rate(v)}
                             for k, v in by_model.items()), key=lambda r: -r["total"]),
         "by_agent": sorted(({"agent_type": k, "runs": len(v["runs"]), "calls": v["calls"], "models": sorted(v["models"]),
-                             "cost": _r(v["cost"]), "on_main_model": _r(v["on_main"]),
+                             "cost": _r(v["cost"]), "advisor_cost": _r(v["advisor_cost"]), "on_main_model": _r(v["on_main"]),
                              "routing_savings": _r(v["routing_savings"]),
                              "isolation_savings_est": _r(v["isolation_savings"])}
                             for k, v in by_agent.items()), key=lambda r: -(r["cost"] or 0)),

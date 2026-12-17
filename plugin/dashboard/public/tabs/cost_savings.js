@@ -100,9 +100,9 @@ registerTab('cost_savings', {
         ['model', 'Model', { fmt: prettyModel }], ['input_tokens', 'Uncached input', { num: true }],
         ['write_5m_tokens', 'Written 5m', { num: true }], ['write_1h_tokens', 'Written 1h', { num: true }],
         ['cache_read_tokens', 'Cache read', { num: true }], ['hit_rate_pct', 'Hit rate', { num: true, fmt: UI.pct }]])),
-      UI.card('Savings by subagent', 'Routing = cost on the session’s main model − actual. Isolation = estimate (see docs/cost.md)', UI.table(d.by_agent, [
+      UI.card('Savings by subagent', 'Routing = cost on the session’s main model − actual. Isolation = estimate (see docs/cost.md). Advisor calls made inside a run are extra, not part of Actual', UI.table(d.by_agent, [
         ['agent_type', 'Agent'], ['models', 'Model', { fmt: v => v.join(', ') }], ['runs', 'Runs', { num: true }],
-        ['calls', 'Calls', { num: true }], ['cost', 'Actual', { num: true, fmt: usd }],
+        ['calls', 'Calls', { num: true }], ['cost', 'Actual', { num: true, fmt: usd }], ['advisor_cost', 'Advisor (extra)', { num: true, fmt: usd }],
         ['on_main_model', 'On main model', { num: true, fmt: usd }], ['routing_savings', 'Routing saved', { num: true, fmt: usd }],
         ['isolation_savings_est', 'Isolation saved (est.)', { num: true, fmt: usd }]], { empty: 'No subagent runs in this range.' })),
       UI.card('Wasted cache writes (estimate)', `Cache written but not read by a later call in the same thread before its TTL ran out. ` +

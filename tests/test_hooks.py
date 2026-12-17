@@ -29,7 +29,25 @@ CASES = [  # (agent, command, blocked)
     ("", "gcloud --project x logging read q", True), ("", "podman logs web", True),
     ("", "docker logs web", True), ("", "kubectl logs pod", True),
     ("", "git log --oneline", False), ("", "echo blog show", False),
-    ("", "go test ./...", True), ("", "pytest -q", False), ("", "python3 -m unittest", False),
+    ("", "go test ./...", True), ("", "pytest -q", False), ("", "python3 -m unittest -q", False),
+    ("", "python3 -m unittest", True), ("", "cd x && python -m unittest discover -s tests -v", True),
+    ("test-runner", "python3 -m unittest discover", False),
+    ("", "cat > mk.py <<'EOF'\ndocker logs web\nEOF", False),
+    ("", "python3 - <<EOF\nprint(1); journalctl -n 5\nEOF", False),
+    ("", "cat > run.sh <<-END\n\tpytest\n\tEND\necho ok", False),
+    ("", "cat > f <<EOF\nx\nEOF\ncd a && docker logs web", True),
+    ("", "bash <<EOF\ncd a; docker logs web\nEOF", True), ("", "ssh host <<EOF\ncd a; journalctl\nEOF", True),
+    ("", "cd a\ndocker logs web", True), ("", "set -e\n  pytest", True), ("", "echo a\njournalctl -n 5", True),
+    ("", "bash <<EOF\ndocker logs web\nEOF", True), ("", "cat > f <<EOF\nx\nEOF\ndocker logs web", True),
+    ("", "# don't skip\ndocker logs web", True), ("", "echo \"it's\"\npytest", True),
+    ("", "echo it\\'s\npytest", True), ("", "echo ${#x}\npytest", True),
+    ("", "git commit -m \"fix\n\npytest now passes\"", False), ("", "echo 'a\ndocker logs web'", False),
+    ("", "grep -n \\\n  pytest setup.cfg", False), ("", "ls # pytest\necho ok", False),
+    ("", "docker \\\n  logs web", True),
+    ("", "cat > f <<\\EOF\npytest\nEOF", False), ("", "cat > f <<'END-OF'\npytest\nEND-OF", False),
+    ("", "cat > f <<EOF\n  EOF\npytest\nEOF", False),
+    ("usage-saver:diff-reviewer", "python3 -m unittest -q", False),
+    ("", "cat <<EOF | sh\ncd a && pytest\nEOF", True), ("", "echo $((1<<n))\ncd a && docker logs web", True),
     ("log-triager", "journalctl -u nginx -n 200", False), ("log-triager", "timeout 30 tail -F app.log", False),
     ("log-triager", "docker logs --tail 500 web", False), ("test-runner", "journalctl -n 5", True),
     ("test-runner", "go test ./...", False),
@@ -61,6 +79,12 @@ class RoutingHookTests(unittest.TestCase):
     def test_block_message_names_the_plugin_agent(self):
         p = run("route_noisy_bash.py", json.dumps({"tool_input": {"command": "pytest"}}))
         self.assertIn("`usage-saver:test-runner` subagent", p.stderr)
+
+
+class AgentTests(unittest.TestCase):
+    def test_every_agent_is_told_to_leave_the_advisor_alone(self):
+        for path in (ROOT / "agents").glob("*.md"):
+            self.assertIn("Never call the `advisor` tool", path.read_text(), path.name)
 
 
 class SessionRulesTests(unittest.TestCase):

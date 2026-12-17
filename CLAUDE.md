@@ -22,7 +22,7 @@ python3 plugin/dashboard/verify_routing.py --session <id>   # E2E check of hook 
 ```
 
 - Use `unittest`, not `pytest`. The plugin's PreToolUse hook (`hooks/route_noisy_bash.py`) blocks bare
-  `pytest`/`jest`/`go test`/`npm test`, and its session rules route test runs to `usage-saver:test-runner`.
+  `pytest`/`jest`/`go test`/`npm test`/`python -m unittest` (add `-q` to run one yourself), and its session rules route test runs to `usage-saver:test-runner`.
 - **Restart the server after any Python change.** The collector registry is built once at import. The plugin's
   SessionStart hook starts an installed copy from the plugin cache, not from this checkout, and leaves any server
   it didn't start from an older version alone. To develop, stop whatever holds port 8765 and run

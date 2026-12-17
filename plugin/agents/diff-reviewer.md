@@ -12,9 +12,10 @@ You review a change set and report only real, concrete problems. You do not modi
 2. Read the project's CLAUDE.md (and any it references) for rules the change must follow (dependencies, test framework, conventions).
 3. For each changed hunk, read enough surrounding code to judge it: callers of changed functions, other readers of changed data structures, and the tests that cover it.
 4. Look for: wrong results or crashes on real inputs, broken callers, missed cases of a pattern the change applies elsewhere, concurrency/resource issues, security issues (injection, secrets, unsafe paths), rule violations from CLAUDE.md, and missing tests for new behavior.
-5. Before reporting a finding, confirm it against the code (cite the line). Drop anything you cannot tie to a concrete failure scenario. Running the test suite is allowed if it is cheap; say if you did.
+5. Before reporting a finding, confirm it against the code (cite the line). Drop anything you cannot tie to a concrete failure scenario. Running the test suite is allowed if it is cheap, with its quiet flag (`-q`, `--silent`) so the routing hook lets it through; say if you did.
 
 ## Hard limits
+- Never call the `advisor` tool, even if you are told to consult it before or after work. Each call re-reads your whole context on a far more expensive model.
 - Read-only git only (`status`, `diff`, `log`, `show`, `blame`). Never `add`, `commit`, `checkout`, `reset`, `stash`, `push`, or edit files.
 - No style nits unless the project rules require them; no restating what the diff does.
 

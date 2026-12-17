@@ -147,7 +147,11 @@ class AdvisorTests(unittest.TestCase):
         self.assertEqual((agent["observed_models"], agent["status"] != "mismatch"), (["haiku"], True))
         cs = REGISTRY["cost_savings"]["collect"](self.ix.view(), {})
         row = next(a for a in cs["by_agent"] if a["agent_type"] == "code-explorer")
-        self.assertEqual(row["calls"], 1)  # the haiku call only; advisor spend is still in the totals
+        self.assertEqual(row["calls"], 1)  # the haiku call only
+        advisor = sum(m["cost"]["total"] for m in self.ix.view().messages() if m.get("advisor") and m["is_subagent"])
+        self.assertGreater(advisor, 0)
+        self.assertAlmostEqual(row["advisor_cost"], advisor, places=4)  # shown beside the run cost, not inside it
+        self.assertAlmostEqual(agent["advisor_cost"], advisor, places=4)
 
     def test_reconciliation_counts_advisor_cost(self):
         write(self.main, [{"type": "cost-state", "startTime": 1, "totalCostUSD": 1.0, "modelUsage": {}}])
