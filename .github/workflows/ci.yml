@@ -25,6 +25,10 @@ jobs:
         os: [ubuntu-24.04, macos-latest]
         # 3.9 is the minimum the README promises; 3.x is the newest release.
         python: ["3.9", "3.x"]
+        # One macOS job: hosted macOS runners queue for minutes. 3.9 is the Python that macOS ships.
+        exclude:
+          - os: macos-latest
+            python: "3.x"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
