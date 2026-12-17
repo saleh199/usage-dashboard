@@ -588,6 +588,20 @@ class View:
                 if t["ts"] >= self.since:
                     yield {**ctx, **t}
 
+    def advisor_state(self):
+        """The newest main-thread advisor_tool record, or None. Ignores the filters, which do not change the
+        setting. A later call from any thread counts as on: a session still using it writes no new record."""
+        latest = None
+        for fs in self.index.files.values():
+            if not fs.agent_id and fs.advisor_toggles:
+                t = max(fs.advisor_toggles, key=lambda t: t["ts"])
+                if latest is None or t["ts"] > latest["ts"]:
+                    latest = {**fs.context(), **t}
+        if latest and not latest["available"] and any(
+                a["ts"] > latest["ts"] for fs in self.index.files.values() for a in fs.advisor.values()):
+            latest["available"] = True
+        return latest
+
     def reported_costs(self):
         """Claude Code's own cost-state totals per thread file (not filtered by range/model)."""
         for fs, ctx in self.threads:

@@ -16,6 +16,9 @@ registerTab('advisor', {
           : UI.say(`No advisor calls over ${UI.rangeText()}`, s.enabled_sessions ? [', though it was enabled in ', [String(s.enabled_sessions)], ' session(s).'] : '.'),
         side: UI.spark(d.timeline.points.map(p => ({ v: p.cost, tip: `${UI.time(p.t)}: ${UI.usd(p.cost)} · ${p.calls} call(s)` }))),
       }),
+      d.builtin && !d.builtin.available ? UI.card('Built-in advisor was turned off', 'Newest advisor record in any transcript, with no call since; filters do not apply',
+        UI.say('Turned off at ', [UI.time(d.builtin.ts)], ' in session ', [UI.short(d.builtin.session_id)], ` (${d.builtin.project}). `,
+          'The ', ['usage-saver:advisor'], ' subagent is separate and is not counted here.')) : null,
       UI.tiles([
         ['Calls', UI.fmt(s.calls), `${s.sessions} session(s) · ${s.unused_sessions} enabled but unused`],
         ['Cost per call', UI.usd(s.cost_per_call), `${UI.fmt(s.median_input_tokens)} input tokens (median)`],
