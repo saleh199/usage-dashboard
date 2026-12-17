@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 - 2026-12-17
+
+- The Advisor tab says when the built-in advisor was turned off and not used since. Turning it off outside a running
+  session leaves no record, so it is not reported.
+
 ## 0.6.0 - 2026-12-17
 
 - New `usage-saver:advisor` subagent: an Opus second opinion that reads a digest of the session (about 15K tokens at

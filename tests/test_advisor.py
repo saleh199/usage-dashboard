@@ -131,6 +131,37 @@ class AdvisorTests(unittest.TestCase):
         self.assertGreater(s["share_pct"], 50)  # the advisor run costs more than the call around it
         self.assertEqual(out["recent"][0]["status"], "ok")
 
+    def toggle(self, second, available):
+        return {"type": "attachment", "timestamp": ts(second), "sessionId": SID, "attachment": {
+            "type": "advisor_tool", "available": available, "model": "claude-opus-5-5",
+            "toolChange": "add" if available else "remove"}}
+
+    def builtin(self, **filters):
+        self.ix.refresh(force=True)
+        return REGISTRY["advisor"]["collect"](self.ix.view(**filters), {})["builtin"]
+
+    def test_builtin_state_is_the_newest_record_whatever_the_filters(self):
+        self.assertTrue(self.builtin()["available"])
+        with self.main.open("a") as f:
+            f.write(json.dumps(self.toggle(90, False)) + "\n")
+        for filters in ({}, {"since": 2e10}, {"project": "nope"}, {"model": "haiku"}, {"session": "nope"}):
+            got = self.builtin(**filters)
+            self.assertEqual((got["available"], got["session_id"]), (False, SID), filters)
+
+    def test_builtin_state_is_on_after_a_later_call_from_any_thread(self):
+        with self.main.open("a") as f:
+            f.write(json.dumps(self.toggle(1, False)) + "\n")  # before the fixture's calls
+        self.assertTrue(self.builtin()["available"])
+        self.assertTrue(self.builtin(since=2e10)["available"])
+
+    def test_builtin_state_ignores_subagents_and_is_none_without_a_record(self):
+        sub = self.main.parent / SID / "subagents" / "agent-adv1.jsonl"
+        write(sub, [self.toggle(90, False)])
+        self.assertTrue(self.builtin()["available"])
+        self.main.unlink()  # write() appends, so start the main thread over
+        write(self.main, [assistant("msg_z", 10, "claude-opus-5-5", [], usage(1, 0, 0, 1))])
+        self.assertIsNone(self.builtin())
+
     def test_server_tool_listed_but_not_a_repeat_or_context_bust(self):
         tools = REGISTRY["tool_and_hooks"]["collect"](self.ix.view(), {})
         self.assertIn("advisor", [t["tool"] for t in tools["tools"]])

@@ -80,7 +80,9 @@ def collect(view, params):
     lats = [c["latency_s"] for c in calls if c["latency_s"] is not None]
     ins = [c["input_tokens"] + c["cache_creation_input_tokens"] + c["cache_read_input_tokens"] for c in calls]
     unpriced = sum(1 for c in calls if c["cost"] is None)
+    state = view.advisor_state()
     data = {
+        "builtin": state and {k: state[k] for k in ("available", "ts", "session_id", "project")},
         "summary": {
             "calls": len(calls), "cost": _r(cost), "cost_per_call": _r(cost / len(calls)) if calls else None,
             "share_pct": _r(100 * cost / total_cost, 1) if total_cost else None, "total_cost": _r(total_cost),
